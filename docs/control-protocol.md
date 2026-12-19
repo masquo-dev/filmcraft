@@ -156,6 +156,19 @@ nothing to duck under, the clip is left with no keyframes); all take `clips` (de
 `essentialSound.ducking.against.<Type>`, `essentialSound.generateDucking`, `essentialSound.volume.on`,
 `essentialSound.volume.levelDb`, `essentialSound.mute`, `essentialSound.browse.<Type>.<preset>`.
 
+Remove Silences (Sequence ▸ Remove Silences; no transcript needed): `silence.detect` lists the
+passages where the sound stays quiet and changes nothing; `silence.remove {mode?}` with `mode` `remove`
+(default: ripple-deletes them on every unlocked track, closing the gaps), `split` (adds edits at their
+edges, removes nothing) or `markers` (a sequence marker over each), in one undo step. Both take
+`thresholdDb` (−120–0; default automatic, from the recording's noise floor and level), `minSeconds`
+(0.5: shorter pauses stay), `keepSeconds` (0.15 of quiet kept next to the sound on both sides, none at
+the sequence's start and end), `ignoreSeconds` (0.05: a shorter sound, such as a click, does not break a
+silence) and `tracks` (`["A1"]` or track ids; default the audible audio tracks). The sound listened to is
+the enabled clips' as they play it (clip effects and gain, before track volume). Results have `count`,
+`seconds`, `silences` `[{start, end, startSeconds, endSeconds, seconds}]` (ticks and seconds, snapped
+inward to frames), `thresholdDb`, `auto`, `floorDb` and `levelDb` (automatic threshold only); `remove`
+adds `mode` and, in `remove` mode, `removedSeconds`.
+
 Project files, auto-save, crash recovery and preferences commands (`file.recover`, `prefs.set`, …) and their
 automation ids are listed in [project-files.md](project-files.md). That file also lists the media
 management commands and dialog ids: offline media and relinking (`media.findMissing`,

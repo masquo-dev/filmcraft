@@ -130,6 +130,21 @@ Pure functions for Essential Sound auto-ducking:
   merge; clamped to the clip (a ramp cut by an edge gets the ramp's value at the edge); strictly
   increasing times.
 
+## Silence detection (`silence`)
+
+Pure functions for Remove Silences (`silence.*` in the engine), on an envelope from
+`ducking::envelope_db`:
+
+- `auto_threshold(env_db)`: the recording's noise floor (10th percentile of the frames above −100 dBFS)
+  and level (95th percentile), and a threshold 30 % of the way from the floor to the level, at least
+  6 dB above the floor. When the pauses are digital silence the floor is −100 dBFS; when the sound is
+  steady throughout, only dips 6 dB under its floor count, so a recording without pauses yields none.
+  `None` when nothing is above −100 dBFS.
+- `find(env_db, hop_s, threshold_db, min_silence_s, ignore_s)`: runs at or under the threshold that
+  last at least `min_silence_s`, including those at the start and the end; a sound shorter than
+  `ignore_s` (a click) does not break a silence. The complement of `ducking::activity` with
+  `min_on_s = ignore_s` and `bridge_s = min_silence_s`.
+
 ## Audio synchronisation (`sync`)
 
 `find_offset(a, b, sample_rate, &SyncOptions)` returns the lag `L` with `b[n] ≈ g·a[n + L]`, a

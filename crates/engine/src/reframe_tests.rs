@@ -94,3 +94,39 @@ fn bad_options_are_errors_and_change_nothing() {
     assert_eq!(s.project.sequences().count(), count);
     assert!(Session::default().execute("sequence.autoReframe", json!({})).is_err(), "no sequence");
 }
+
+#[test]
+fn what_sat_in_the_middle_of_the_old_frame_lands_in_the_middle_of_the_new_one() {
+    use filmcraft_geom::Vec2;
+    use filmcraft_time::Tick;
+    let mut s = demo();
+    let src = s.state.active_sequence.unwrap();
+    let before = seq(&s, src);
+    let r = s.execute("sequence.autoReframe", json!({})).unwrap();
+    let q = seq(&s, ItemId(r["sequence"].as_u64().unwrap()));
+    let middle = |q: &Sequence| Vec2::new(q.settings.width as f64 / 2.0, q.settings.height as f64 / 2.0);
+    let near = |a: Vec2, b: Vec2| (a.x - b.x).abs() < 0.5 && (a.y - b.y).abs() < 0.5;
+    let mut centred = 0;
+    for (a, b) in q.video_tracks.iter().flat_map(|t| &t.items).zip(before.video_tracks.iter().flat_map(|t| &t.items)) {
+        let Some(size) = filmcraft_render::source_size(&s.project, a.item).filter(|_| choice(a, "aspect").is_some()) else { continue };
+        // Auto Reframe puts the subject at the source's centre: where the layer places that point
+        let c = Vec2::new(size.0 as f64 / 2.0, size.1 as f64 / 2.0);
+        if !near(filmcraft_render::motion_matrix(&before, b, size, None, Tick::ZERO).apply(c), middle(&before)) {
+            continue;
+        }
+        centred += 1;
+        let m = filmcraft_render::layer_matrix(&s.project, &q, a, size, None, Tick::ZERO);
+        assert!(near(m.apply(c), middle(&q)), "{}: the subject lands at {:?}, not in the middle {:?}", a.name, m.apply(c), middle(&q));
+        // and the picture covers the whole new frame
+        let inv = m.inverse().unwrap();
+        let (w, h) = (q.settings.width as f64, q.settings.height as f64);
+        for corner in [Vec2::new(0.0, 0.0), Vec2::new(w, 0.0), Vec2::new(0.0, h), Vec2::new(w, h)].map(|p| inv.apply(p)) {
+            assert!(
+                corner.x > -0.5 && corner.y > -0.5 && corner.x < size.0 as f64 + 0.5 && corner.y < size.1 as f64 + 0.5,
+                "{}: a corner shows {corner:?}, off the picture",
+                a.name
+            );
+        }
+    }
+    assert!(centred > 0, "the demo has picture clips in the middle of the frame");
+}

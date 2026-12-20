@@ -171,9 +171,11 @@ adds `mode` and, in `remove` mode, `removedSeconds`.
 
 Auto Reframe Sequence (Sequence ▸ Auto Reframe Sequence…): `sequence.autoReframe {aspect?, motion?, name?,
 sequence?}` copies a sequence (default the active one) into a new one of aspect `9:16` (default), `1:1`, `4:5`
-or `16:9` that keeps the shorter side of the frame (1920 x 1080 becomes 1080 x 1920), with Auto Reframe on the
-sequence's aspect on each clip of footage, still, subclip or nested sequence on a video track (`motion`:
-`slower`, `default` or `faster`; graphics and adjustment layers stay as they are). The source sequence does
+or `16:9` that keeps the shorter side of the frame (1920 x 1080 becomes 1080 x 1920). Motion is rescaled as
+`sequence.settings` does with `scaleMotion`, so the old composition sits centred in the new frame, and each
+clip of footage, still, subclip or nested sequence on a video track gets Auto Reframe on the sequence's aspect,
+which makes its picture cover the frame (`motion`: `slower`, `default` or `faster`; graphics and adjustment
+layers get no Auto Reframe). The source sequence does
 not change; the copy opens; one undo step removes it. The result has `sequence`, `name`, `width`, `height`,
 `aspect` and `reframed` (clips). Auto Reframe's Follow parameter (`follow`) is Faces First (0, default: the
 main face, found by a built-in SeetaFace detector, else the busiest part of the picture) or Busy Areas (1).

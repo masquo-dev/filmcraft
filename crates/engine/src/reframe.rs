@@ -3,10 +3,13 @@
 //! the new frame. The source sequence does not change.
 //!
 //! The copy keeps the shorter side of the frame (a 1920 x 1080 sequence becomes 1080 x 1920) and
-//! everything the sequence holds: tracks, clips, effects, sound, markers. Each clip of footage, still
-//! or nested sequence on a video track gets Auto Reframe on the sequence's aspect, which makes the
-//! picture cover the frame and picks the part that shows; one it already had is set to follow the
-//! sequence. Graphics and adjustment layers stay as they are. One undo step; the copy opens.
+//! everything the sequence holds: tracks, clips, effects, sound, markers. Motion is rescaled as
+//! Sequence Settings' Scale Motion option does ([`filmcraft_edit::frame_size::scale_motion`]), so
+//! the old composition sits centred in the new frame and nothing is cropped. Each clip of footage,
+//! still or nested sequence on a video track then gets Auto Reframe on the sequence's aspect, which
+//! makes the picture cover the frame and picks the part that shows; one it already had is set to
+//! follow the sequence. Graphics and adjustment layers get no Auto Reframe. One undo step; the copy
+//! opens.
 
 use std::collections::HashSet;
 
@@ -66,9 +69,13 @@ fn auto_reframe_sequence(s: &mut Session, p: &Value) -> Result<Value> {
         copy.metadata.retain(|k, _| !crate::project_panel::is_freeform_key(k));
         let id = copy.id;
         let q = pr.sequence_mut(id).ok_or(EngineError::NoSequence)?;
+        let old_size = (q.settings.width, q.settings.height);
         q.settings.width = w;
         q.settings.height = h;
         q.settings.validate().map_err(|e| bad(CMD, e))?;
+        // Position is in sequence pixels: without this, what sat in the middle of the old frame
+        // would sit off-centre in the new one
+        filmcraft_edit::frame_size::scale_motion(q, old_size, (w, h));
         let mut reframed = 0usize;
         for it in q.video_tracks.iter_mut().flat_map(|t| t.items.iter_mut()).filter(|it| pictures.contains(&it.item)) {
             let at = match it.effects.iter().position(|e| e.effect == "auto_reframe") {

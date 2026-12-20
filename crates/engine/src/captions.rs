@@ -38,6 +38,55 @@ pub struct CaptionStylePreset {
     pub style: CaptionStyle,
 }
 
+/// A ready-made caption track style that ships with FilmCraft.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BuiltInCaptionStyle {
+    /// What `captions.stylePreset.apply {"builtIn": …}` takes.
+    pub id: &'static str,
+    /// The English name; the Text panel shows it translated.
+    pub name: &'static str,
+    pub style: CaptionStyle,
+}
+
+/// Big, bold, centred styles for short vertical videos, following the word being spoken. They sit a
+/// quarter of the frame up from the bottom, clear of the buttons and descriptions that apps for short
+/// videos draw over the bottom of the picture.
+pub fn built_in_caption_styles() -> [BuiltInCaptionStyle; 3] {
+    let bold = CaptionStyle {
+        font_style: "Bold".into(),
+        size: 88.0,
+        background: false,
+        outline: 8.0,
+        outline_color: [0, 0, 0, 255],
+        align: CaptionAlign::Center,
+        anchor: CaptionAnchor::Bottom,
+        margin: 0.25,
+        line_spacing: 1.1,
+        ..CaptionStyle::default()
+    };
+    [
+        BuiltInCaptionStyle { id: "socialPop", name: "Social: Pop Word", style: CaptionStyle { animation: CaptionAnimation::Pop, ..bold.clone() } },
+        BuiltInCaptionStyle {
+            id: "socialWords",
+            name: "Social: Word by Word",
+            style: CaptionStyle { animation: CaptionAnimation::WordByWord, highlight_color: [60, 230, 110, 255], ..bold.clone() },
+        },
+        BuiltInCaptionStyle {
+            id: "socialBox",
+            name: "Social: Boxed Highlight",
+            style: CaptionStyle {
+                animation: CaptionAnimation::Highlight,
+                size: 72.0,
+                outline: 0.0,
+                background: true,
+                background_color: [0, 0, 0, 200],
+                ..bold
+            },
+        },
+    ]
+}
+
 #[derive(Serialize, Deserialize)]
 struct CaptionStylePresetFile {
     format: String,
@@ -727,18 +776,40 @@ pub fn commands() -> Vec<CommandSpec> {
             s.caption_style_presets.save(name, style).map_err(|e| bad("captions.stylePreset.save", e))?;
             Ok(json!({"name": name.trim()}))
         }),
-        spec("captions.stylePreset.apply", "Apply Caption Style Preset", &[], None, r#"{"name":str,"track":id|"C1"?}"#, has_caption_track, |s, p| {
-            let name = str_p(p, "name").ok_or_else(|| bad("captions.stylePreset.apply", "need `name`"))?;
-            let tid = track_param(s, p).ok_or_else(|| bad("captions.stylePreset.apply", "no such caption track"))?;
-            let style =
-                s.caption_style_presets.find(name).ok_or_else(|| bad("captions.stylePreset.apply", format!("no caption style preset named `{name}`")))?;
-            s.edit_sequence("Apply Caption Style Preset", move |q, _, _| {
-                let track = q.caption_track_mut(tid).ok_or_else(|| bad("captions.stylePreset.apply", "no such caption track"))?;
-                track.style = style;
-                Ok(())
-            })?;
-            Ok(json!({"name": name, "track": tid.0}))
-        }),
+        spec(
+            "captions.stylePreset.apply",
+            "Apply Caption Style Preset",
+            &[],
+            None,
+            r#"{"name":str?,"builtIn":"socialPop|socialWords|socialBox"? (a saved preset by name, or a built-in style: one of the two),"track":id|"C1"?}"#,
+            has_caption_track,
+            |s, p| {
+                const ID: &str = "captions.stylePreset.apply";
+                let tid = track_param(s, p).ok_or_else(|| bad(ID, "no such caption track"))?;
+                let (style, applied) = match (str_p(p, "name"), str_p(p, "builtIn")) {
+                    (Some(_), Some(_)) => return Err(bad(ID, "give `name` or `builtIn`, not both")),
+                    (None, None) => return Err(bad(ID, "need `name` (a saved preset) or `builtIn`")),
+                    (Some(name), None) => {
+                        let style = s.caption_style_presets.find(name).ok_or_else(|| bad(ID, format!("no caption style preset named `{name}`")))?;
+                        (style, json!({"name": name, "track": tid.0}))
+                    }
+                    (None, Some(id)) => {
+                        let styles = built_in_caption_styles();
+                        let Some(b) = styles.iter().find(|b| b.id.eq_ignore_ascii_case(id.trim())) else {
+                            let ids: Vec<&str> = styles.iter().map(|b| b.id).collect();
+                            return Err(bad(ID, format!("no built-in caption style `{id}` (one of: {})", ids.join(", "))));
+                        };
+                        (b.style.clone(), json!({"builtIn": b.id, "name": b.name, "track": tid.0}))
+                    }
+                };
+                s.edit_sequence("Apply Caption Style Preset", move |q, _, _| {
+                    let track = q.caption_track_mut(tid).ok_or_else(|| bad(ID, "no such caption track"))?;
+                    track.style = style;
+                    Ok(())
+                })?;
+                Ok(applied)
+            },
+        ),
         spec("captions.stylePreset.delete", "Delete Caption Style Preset", &[], None, r#"{"name":str}"#, always, |s, p| {
             let name = str_p(p, "name").ok_or_else(|| bad("captions.stylePreset.delete", "need `name`"))?;
             let deleted = s.caption_style_presets.delete(name).map_err(|e| bad("captions.stylePreset.delete", e))?;
@@ -754,7 +825,7 @@ pub fn commands() -> Vec<CommandSpec> {
             shortcut: None,
             params: "{}",
             enabled: always,
-            run: |s, _| Ok(json!({"presets": s.caption_style_presets.all()})),
+            run: |s, _| Ok(json!({"presets": s.caption_style_presets.all(), "builtIn": built_in_caption_styles()})),
             journal: false,
             named: crate::commands::NamedKeys::NONE,
         },

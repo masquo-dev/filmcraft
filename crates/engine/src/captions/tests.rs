@@ -830,6 +830,31 @@ fn caption_track_styles_copy_paste_and_saved_presets_are_undoable_and_persisted(
 }
 
 #[test]
+fn a_built_in_style_applies_in_one_undo_step_and_a_wrong_one_changes_nothing() {
+    let mut s = demo();
+    s.execute("captions.newTrack", json!({"name": "Short video"})).unwrap();
+    s.execute("captions.add", json!({"track": "C1", "text": "Keep my words"})).unwrap();
+    let before = s.active_sequence().unwrap().caption_tracks[0].clone();
+    let list = s.execute("captions.stylePreset.list", json!({})).unwrap();
+    let ids: Vec<String> = list["builtIn"].as_array().unwrap().iter().map(|b| b["id"].as_str().unwrap().to_string()).collect();
+    assert!(!ids.is_empty(), "built-in styles are listed: {list}");
+
+    for wrong in [json!({"track": "C1", "builtIn": "nope"}), json!({"track": "C1", "builtIn": ids[0], "name": "Mine"}), json!({"track": "C1"})] {
+        assert!(s.execute("captions.stylePreset.apply", wrong.clone()).is_err(), "{wrong}");
+        assert_eq!(s.active_sequence().unwrap().caption_tracks[0], before, "{wrong} changes nothing");
+    }
+    for id in &ids {
+        s.execute("captions.stylePreset.apply", json!({"track": "C1", "builtIn": id})).unwrap();
+        let track = &s.active_sequence().unwrap().caption_tracks[0];
+        assert_ne!(track.style, before.style, "{id} restyles the track");
+        assert_ne!(track.style.animation, filmcraft_project::CaptionAnimation::None, "{id} follows the words");
+        assert_eq!(track.captions, before.captions, "{id} keeps the captions");
+        s.execute("edit.undo", json!({})).unwrap();
+        assert_eq!(s.active_sequence().unwrap().caption_tracks[0].style, before.style, "{id} is one undo step");
+    }
+}
+
+#[test]
 fn caption_style_preset_commands_reject_hostile_parameters_without_mutation() {
     let mut s = demo();
     s.execute("captions.newTrack", json!({"name": "Hostile test"})).unwrap();

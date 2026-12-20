@@ -1357,6 +1357,9 @@
 	Word by Word	Mot par mot
 	Pop Word	Mot qui rebondit
 	Highlight Colour	Couleur du mot prononcé
+	Social: Pop Word	Réseaux sociaux : mot qui rebondit
+	Social: Word by Word	Réseaux sociaux : mot par mot
+	Social: Boxed Highlight	Réseaux sociaux : encadré, mot en couleur
 	Busy Areas	Zones chargées
 	Auto Save	Enregistrement automatique
 	Auto Save also saves the current project(s)	L'enregistrement automatique enregistre aussi le ou les projets actuels

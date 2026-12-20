@@ -312,7 +312,18 @@ fn open_preset_save(app: &mut FilmcraftApp, ctx: &egui::Context, track: u64) {
     }
 }
 
-/// The Style menu: copy and paste a track's style, save it as a preset, and apply or delete a saved preset.
+/// A built-in caption style's name in the interface language.
+fn built_in_style_name(id: &str, english: &'static str) -> String {
+    match id {
+        "socialPop" => tl!("Social: Pop Word"),
+        "socialWords" => tl!("Social: Word by Word"),
+        "socialBox" => tl!("Social: Boxed Highlight"),
+        _ => english,
+    }
+    .to_string()
+}
+
+/// The Style menu: copy and paste a track's style, apply a built-in style, save it as a preset, and apply or delete a saved preset.
 fn style_menu(ui: &mut egui::Ui, tr: &filmcraft_project::CaptionTrack, menu: &StyleMenu, actions: &mut Vec<(String, Value)>) {
     use craft::ui::buttons::Button;
     use craft::ui::contract::Trigger;
@@ -326,6 +337,12 @@ fn style_menu(ui: &mut egui::Ui, tr: &filmcraft_project::CaptionTrack, menu: &St
         }
         if MenuItem::new(tl!("Paste Track Style")).enabled(menu.can_paste).automation_key("text.captions.style.paste").show(ui).ran {
             actions.push(("captions.pasteStyle".into(), json!({"track": track})));
+        }
+        craft::ui::display::Divider::horizontal().show(ui);
+        for b in filmcraft_engine::captions::built_in_caption_styles() {
+            if MenuItem::new(built_in_style_name(b.id, b.name)).automation_key(format!("text.captions.style.builtIn.{}", b.id)).show(ui).ran {
+                actions.push(("captions.stylePreset.apply".into(), json!({"track": track, "builtIn": b.id})));
+            }
         }
         craft::ui::display::Divider::horizontal().show(ui);
         if MenuItem::new(tl!("Save Current Style as Preset…")).automation_key("text.captions.style.preset.openSave").show(ui).ran {

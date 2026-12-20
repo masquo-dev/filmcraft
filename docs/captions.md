@@ -39,6 +39,15 @@ their duration by length. Trims, splits, merges, inserts, extracts and speed cha
 at the time it is spoken. The animation is drawn in the Program monitor and in exports that burn captions in
 (**Burn Captions Into Video**, `burnCaptions`); caption files keep the text and times only.
 
+The Text panel's **Style** menu also has three ready-made styles for short vertical videos, all big,
+bold and centred a quarter of the frame up from the bottom, clear of what apps for short videos draw
+over the bottom of the picture: **Social: Pop Word** (white with a black outline, the spoken word pops
+in yellow), **Social: Word by Word** (the words appear as they are spoken, the newest in green) and
+**Social: Boxed Highlight** (on a dark box, the spoken word in yellow). They apply in one undo step
+(`captions.stylePreset.apply {"builtIn": "socialPop" | "socialWords" | "socialBox"}`) and can be
+changed afterwards like any style. Short captions suit them best: `transcript.createCaptions
+{"maxChars": 16, "lines": 2}`.
+
 ## Files
 
 | Format | Import | Export | Notes |
@@ -106,6 +115,9 @@ Details of each format and the SCC encoder are in craft-libs' [`crates/captions/
 | `captions.select`, `captions.goTo` | click / number button | `captions`, `add` / `caption` |
 | `captions.setTrack` | caption track header (eye, lock) | `track`, `name`, `format`, `language`, `enabled`, `locked`, `syncLock` |
 | `captions.setStyle` | Text panel style strip | `track`, `font`, `fontStyle`, `size`, `color`, `background`, `backgroundColor`, `outline`, `outlineColor`, `align`, `anchor`, `margin`, `lineSpacing`, `animation` (`none`, `highlight`, `wordByWord`, `pop`), `highlightColor`, `reset` |
+| `captions.copyStyle` / `captions.pasteStyle` | Text panel ▸ Style | `track` |
+| `captions.stylePreset.apply` | Text panel ▸ Style | `track`, and `name` (a saved preset) or `builtIn` (`socialPop`, `socialWords`, `socialBox`) |
+| `captions.stylePreset.save` / `.delete` / `.list` | Text panel ▸ Style | save: `track`, `name`; delete: `name`; list: saved `presets` and `builtIn` styles |
 | `captions.deleteTrack` | | `track` |
 | `captions.import` / `captions.export` | File ▸ Export ▸ Captions… | `path`; import: `name`, `language` (default: the file's TTML `xml:lang`, else `en`); export: `format`, `track`, `dropFrame`, `everyFrame` (MCC). TTML and DFXP exports write the track's language as `xml:lang` |
 | `captions.list` | (query) | `track` — tracks, styles and captions with timecodes, and when each word of a caption shows as spoken (`words`: `[start, end]` sequence ticks; `wordTimes`: `transcript` or `estimated`) (a `track` that names no caption track is an error) |

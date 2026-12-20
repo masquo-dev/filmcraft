@@ -308,8 +308,30 @@ pub fn find_pauses(words: &[SeqWord], min: Tick, keep: Tick, rate: FrameRate) ->
     out
 }
 
-/// The default filler words and phrases (configurable in preferences and per command).
+/// The default filler words and phrases (configurable per command).
 pub const DEFAULT_FILLERS: &[&str] = &["um", "uh", "umm", "uhm", "erm", "er", "ah", "hmm", "mm", "mhm"];
+
+/// The hesitation sounds of a transcript language (`Transcript::language`, ISO 639-1, region
+/// ignored) that are fillers on top of [`DEFAULT_FILLERS`]: sounds only, never a word that can
+/// carry meaning, since removing them cuts the picture too.
+pub fn language_fillers(language: &str) -> &'static [&'static str] {
+    let code = language.split(['-', '_']).next().unwrap_or_default();
+    if code.trim().eq_ignore_ascii_case("fr") { &["euh", "euhh", "euuh", "euhm", "heu", "heuu", "heum", "hum", "hmmm", "mmh"] } else { &[] }
+}
+
+/// The fillers removed by default from transcripts in `languages`: [`DEFAULT_FILLERS`] and each
+/// language's own hesitation sounds.
+pub fn default_fillers<'a>(languages: impl IntoIterator<Item = &'a str>) -> Vec<String> {
+    let mut out: Vec<String> = DEFAULT_FILLERS.iter().map(|f| f.to_string()).collect();
+    for language in languages {
+        for f in language_fillers(language) {
+            if !out.iter().any(|o| o == f) {
+                out.push(f.to_string());
+            }
+        }
+    }
+    out
+}
 
 /// Filler words: word index ranges matching one of `fillers` (each a word or a phrase such as
 /// "you know"; case and punctuation ignored).

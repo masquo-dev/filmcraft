@@ -1505,7 +1505,10 @@ fn remove_fillers(s: &mut Session, p: &Value) -> Result<Value> {
     let words = sequence_words(s);
     let fillers: Vec<String> = match p.get("fillers").and_then(Value::as_array) {
         Some(a) => a.iter().filter_map(Value::as_str).map(str::to_string).collect(),
-        None => tx::DEFAULT_FILLERS.iter().map(|f| f.to_string()).collect(),
+        None => {
+            let languages: BTreeSet<&str> = words.iter().filter_map(|w| s.project.transcripts.get(&w.item)).map(|t| t.language.as_str()).collect();
+            tx::default_fillers(languages)
+        }
     };
     let hits = tx::find_fillers(&words, &fillers);
     let ranges = tx::filler_ranges(&words, &hits, s.sequence_rate());
@@ -1844,7 +1847,15 @@ pub fn commands() -> Vec<CommandSpec> {
             crate::transcript_export::export,
             true,
         ),
-        spec("transcript.removeFillers", "Remove Filler Words", &["Sequence", "Transcript"], r#"{"fillers":[str]?}"#, has_transcript, remove_fillers, true),
+        spec(
+            "transcript.removeFillers",
+            "Remove Filler Words",
+            &["Sequence", "Transcript"],
+            r#"{"fillers":[str]? (default: um, uh, er… and the hesitation sounds of the transcript's language, e.g. euh in French)}"#,
+            has_transcript,
+            remove_fillers,
+            true,
+        ),
         spec(
             "transcript.createCaptions",
             "Create Captions from Transcript…",

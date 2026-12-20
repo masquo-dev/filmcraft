@@ -136,6 +136,33 @@ fn select_extract_and_lift_by_words() {
     assert!(s.execute("transcript.extract", json!({"from": 99})).is_err());
 }
 
+/// Remove Filler Words with no list of its own takes out the hesitation sounds of the transcript's
+/// language: "euh" in French, while the same sound in an English transcript stays.
+#[test]
+fn remove_fillers_knows_the_hesitations_of_the_transcript_language() {
+    for (language, removed) in [("fr", true), ("en", false)] {
+        let (mut s, item, _) = session();
+        let sin = s.active_sequence().unwrap().audio_tracks[0].items[0].source_in;
+        let at = |x: f64| (sin + Tick::from_seconds_f64(x)).0;
+        let spoken: Vec<_> = [("Alors", 0.2, 0.6), ("Euh,", 0.7, 1.1), ("on", 1.2, 1.4), ("commence.", 1.4, 2.0)]
+            .iter()
+            .map(|(text, a, b)| json!({"text": text, "start": at(*a), "end": at(*b)}))
+            .collect();
+        s.execute("transcript.set", json!({"item": item.0, "transcript": {"language": language, "words": spoken}})).unwrap();
+        let before = s.active_sequence().unwrap().duration();
+        let r = s.execute("transcript.removeFillers", json!({}));
+        let after = s.active_sequence().unwrap().duration();
+        if removed {
+            assert!(r.is_ok(), "{r:?}");
+            assert_eq!(words(&mut s), ["Alors", "on", "commence."], "{language}");
+            assert!(after < before, "{language}: the hesitation's frames are cut");
+        } else {
+            assert!(words(&mut s).contains(&"Euh,".to_string()), "{language}: {r:?}");
+            assert_eq!(after, before, "{language}: nothing is cut");
+        }
+    }
+}
+
 #[test]
 fn remove_fillers_pauses_and_create_captions() {
     let (mut s, item, _) = session();

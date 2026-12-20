@@ -68,6 +68,7 @@ iconography, images or other Adobe assets; open licences only; every asset attri
 | `assets/app-icon/hicolor/512x512/apps/ai.storyteller.filmcraft.png` | Brandon Thomas (FilmCraft owner) | Original work: FilmCraft app icon (owl with ear tufts), drawn by the owner in ArtCraft and vectorised; Linux hicolor theme 512 px | MIT OR Apache-2.0 (`assets/app-icon/LICENSE.txt`) |
 | `assets/app-icon/hicolor/scalable/apps/ai.storyteller.filmcraft.svg` | Brandon Thomas (FilmCraft owner) | Original work: FilmCraft app icon (owl with ear tufts), drawn by the owner in ArtCraft and vectorised; Linux hicolor theme scalable | MIT OR Apache-2.0 (`assets/app-icon/LICENSE.txt`) |
 | `apps/filmcraft-web/web/favicon.png` | Brandon Thomas (FilmCraft owner) | Original work: FilmCraft app icon (owl with ear tufts), drawn by the owner in ArtCraft and vectorised; 128 px | MIT OR Apache-2.0 (`assets/app-icon/LICENSE.txt`) |
+| `crates/render/assets/seeta_fd_frontal_v1.0.bin` | VIPL group, Institute of Computing Technology, Chinese Academy of Sciences | Unmodified frontal face detection model from [SeetaFace Engine 6068307b](https://github.com/seetaface/SeetaFaceEngine/blob/6068307b9ddc7ec1c6130dbe3f85a170be760225/FaceDetection/model/seeta_fd_frontal_v1.0.bin); embedded for Auto Reframe face finding | BSD-2-Clause (`crates/render/assets/seeta_fd_frontal_v1.0.LICENSE`) |
 
 ## Golden test images
 
@@ -216,6 +217,7 @@ licence texts are reproduced in NOTICE; checksums are pinned in Cargo.lock.
 | brotli-decompressor | 6.4.2 | [rust-brotli-decompressor](https://github.com/dropbox/rust-brotli-decompressor/tree/e41b4179f5c500f1d7d4df8c38ac8d6d616fab4e) | BSD-3-Clause/MIT (upstream metadata) |
 | alloc-no-stdlib | 3.0.0 | [rust-alloc-no-stdlib](https://github.com/dropbox/rust-alloc-no-stdlib/tree/c87781251c135aa8d099da54b60287f4ff0ccf1c) | BSD-3-Clause |
 | alloc-stdlib | 0.3.0 | [rust-alloc-no-stdlib](https://github.com/dropbox/rust-alloc-no-stdlib/tree/0a81fd6928ea3b33c8cd484aa4575d50ffb98012/alloc-stdlib) | BSD-3-Clause |
+| rustface | 0.1.7 | [rustface](https://github.com/atomashpolskiy/rustface) (crates.io) | BSD-2-Clause (reproduced in NOTICE) |
 
 ## FreeBSD audio
 

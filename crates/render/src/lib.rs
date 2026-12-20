@@ -16,6 +16,7 @@ pub mod color_match;
 pub mod colorman;
 pub mod effects;
 mod exact;
+pub mod faces;
 pub mod flow;
 pub mod gpufx;
 pub mod graphic_clip;

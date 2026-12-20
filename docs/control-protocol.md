@@ -169,6 +169,15 @@ the enabled clips' as they play it (clip effects and gain, before track volume).
 inward to frames), `thresholdDb`, `auto`, `floorDb` and `levelDb` (automatic threshold only); `remove`
 adds `mode` and, in `remove` mode, `removedSeconds`.
 
+Auto Reframe Sequence (Sequence ▸ Auto Reframe Sequence…): `sequence.autoReframe {aspect?, motion?, name?,
+sequence?}` copies a sequence (default the active one) into a new one of aspect `9:16` (default), `1:1`, `4:5`
+or `16:9` that keeps the shorter side of the frame (1920 x 1080 becomes 1080 x 1920), with Auto Reframe on the
+sequence's aspect on each clip of footage, still, subclip or nested sequence on a video track (`motion`:
+`slower`, `default` or `faster`; graphics and adjustment layers stay as they are). The source sequence does
+not change; the copy opens; one undo step removes it. The result has `sequence`, `name`, `width`, `height`,
+`aspect` and `reframed` (clips). Auto Reframe's Follow parameter (`follow`) is Faces First (0, default: the
+main face, found by a built-in SeetaFace detector, else the busiest part of the picture) or Busy Areas (1).
+
 Project files, auto-save, crash recovery and preferences commands (`file.recover`, `prefs.set`, …) and their
 automation ids are listed in [project-files.md](project-files.md). That file also lists the media
 management commands and dialog ids: offline media and relinking (`media.findMissing`,

@@ -265,7 +265,7 @@ platforms** G4, G9, G17; **performance** G16; **ecosystem** G11; **measurement**
 
 - **Missing:** Object Mask (Premiere 26.0, #406, #694), Generative Extend (needs a large video
   model; not reachable locally), media-intelligence search, caption translation, model-based
-  Enhance Speech, Auto Reframe beyond heuristics, auto colour, Auto-Tag Audio Types.
+  Enhance Speech, Auto Reframe beyond faces and busy areas (it follows a frontal face, else the busiest part of the picture), auto colour, Auto-Tag Audio Types.
 - **Have:** project-wide source transcript phrase search with context and source-time navigation (Text → Search;
   `docs/transcripts.md`), local Whisper transcription (in releases since G19), Kokoro-82M text-to-speech
   narration (#278), scene edit detection, colour match.

@@ -1,0 +1,8 @@
+asset:        seeta_fd_frontal_v1.0.bin
+title:        SeetaFace frontal face detection model (FuSt cascade), v1.0
+author:       Visual Information Processing and Learning (VIPL) group, Institute of Computing Technology, Chinese Academy of Sciences
+source:       https://github.com/seetaface/SeetaFaceEngine/blob/6068307b9ddc7ec1c6130dbe3f85a170be760225/FaceDetection/model/seeta_fd_frontal_v1.0.bin (unmodified; the same file ships in the rustface 0.1.7 crate)
+license:      BSD-2-Clause
+license-file: crates/render/assets/seeta_fd_frontal_v1.0.LICENSE
+added:        2026-12-20 by Claude (agent) for the fork owner
+notes:        sha256 c4619d066ed35e84d9a8e842860b0dff567aba0cbb139881075538761db3ff5d, 1 209 904 bytes. Embedded in filmcraft-render (crates/render/src/faces.rs) and read by the rustface crate (BSD-2-Clause) so Auto Reframe can follow faces. Nothing is downloaded at runtime.

@@ -57,6 +57,8 @@ log = "0.4"
 # All date/time conversion goes through chrono (no hand-rolled calendar code beyond the 400-year range extension; AGENTS.md).
 chrono = { version = "0.4.45", default-features = false, features = ["std"] }
 rayon = "1"
+# Auto Reframe face finding (SeetaFace, BSD-2-Clause); its own parallelism is off, renders run in parallel already
+rustface = { version = "0.1.7", default-features = false }
 exr = { version = "1.74", default-features = false, features = ["rayon"] }
 proptest = "1"
 roxmltree = "0.21"

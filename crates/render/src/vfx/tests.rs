@@ -1814,6 +1814,52 @@ fn auto_reframe_follows_the_subject() {
     assert_eq!(img.px, raw.px);
 }
 
+#[test]
+fn auto_reframe_follows_a_face_before_a_busier_area() {
+    // a busy texture on the left, a plain drawn face on the right
+    fn scene(x: f64, y: f64, _t: f64) -> [f32; 3] {
+        if x < 130.0 {
+            return texture(x, y);
+        }
+        let l = filmcraft_color::srgb_to_linear(crate::faces::tests::drawn_face_level(x as f32, y as f32, 290.0, 100.0, 60.0) / 255.0);
+        [l, l, l]
+    }
+    /// Mean difference between the 30 x 30 block of `a` around (ax, ay) and that of `b` around (bx, by).
+    fn block_diff(a: &Image, (ax, ay): (usize, usize), b: &Image, (bx, by): (usize, usize)) -> f32 {
+        let mut d = 0.0;
+        for j in 0..30 {
+            for i in 0..30 {
+                d += (a.get(ax + i - 15, ay + j - 15)[0] - b.get(bx + i - 15, by + j - 15)[0]).abs();
+            }
+        }
+        d / 900.0
+    }
+    // a 16:9 picture in a 9:16 sequence: the window is a band of the picture's height
+    let reframe = |follow: u32, key: u64| {
+        let env = ClipEnv { w: 384, h: 216, fps: 24.0, secs: 1.0, now: 0.5, key, seq: (90, 160), pic: scene };
+        let raw = env.render(0.5, 1.0);
+        let mut ar = inst("auto_reframe");
+        set(&mut ar, "follow", ParamValue::Choice(follow));
+        let mut img = raw.clone();
+        crate::effects::apply(&mut img, &ar, &FxCtx { seconds: 0.5, env: Some(&env), ..cx() });
+        (raw, img)
+    };
+    let (raw, faces) = reframe(0, 0xFACE_0001);
+    let (_, busy) = reframe(1, 0xFACE_0002);
+    // the middle of the result shows the face with Faces First, and something else with Busy Areas
+    let on_face = block_diff(&faces, (192, 100), &raw, (290, 100));
+    let busy_on_face = block_diff(&busy, (192, 100), &raw, (290, 100));
+    assert!(on_face < 0.02, "Faces First centres the face: {on_face}");
+    assert!(busy_on_face > on_face * 4.0, "Busy Areas goes to the texture: {busy_on_face} vs {on_face}");
+    // and without a clip around it (a single frame), the face still leads
+    let env = ClipEnv { w: 384, h: 216, fps: 24.0, secs: 1.0, now: 0.5, key: 0xFACE_0003, seq: (90, 160), pic: scene };
+    let mut one = env.render(0.5, 1.0);
+    let mut ar = inst("auto_reframe");
+    set(&mut ar, "aspect", ParamValue::Choice(1));
+    crate::effects::apply(&mut one, &ar, &FxCtx { seconds: 0.5, env: None, ..cx() });
+    assert!(block_diff(&one, (192, 100), &raw, (290, 100)) < 0.05, "a lone frame reframes on its face too");
+}
+
 /// Auto Reframe with a mask over the whole of a 160 x 90 layer (the mask itself is applied by the
 /// compositor; here it only marks the effect as masked).
 fn masked_reframe() -> EffectInstance {

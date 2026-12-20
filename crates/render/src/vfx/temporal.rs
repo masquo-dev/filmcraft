@@ -148,8 +148,34 @@ fn centroid_cache() -> &'static CentroidCache {
     C.get_or_init(Default::default)
 }
 
-/// Auto Reframe: keeps the subject (a saliency centroid averaged over a time window set by the
-/// Motion Preset) in a window of the target aspect, which Reframe Zoom narrows. On the sequence's
+/// The main face of each analysed frame (`None`: the frame shows none), by clip and frame.
+type FaceCache = Mutex<HashMap<(u64, i64), Option<(f32, f32)>>>;
+fn face_cache() -> &'static FaceCache {
+    static C: OnceLock<FaceCache> = OnceLock::new();
+    C.get_or_init(Default::default)
+}
+
+/// `cache[k]`, made with `make` and kept when absent; `None` when `make` can't (the frame can't be
+/// read), and then nothing is kept, so a later call tries again.
+fn cached<T: Copy>(cache: &Mutex<HashMap<(u64, i64), T>>, k: (u64, i64), make: impl FnOnce() -> Option<T>) -> Option<T> {
+    if let Some(v) = cache.lock().ok().and_then(|c| c.get(&k).copied()) {
+        return Some(v);
+    }
+    let v = make()?;
+    if let Ok(mut m) = cache.lock() {
+        if m.len() > 100_000 {
+            m.clear();
+        }
+        m.insert(k, v);
+    }
+    Some(v)
+}
+
+/// Auto Reframe: keeps the subject in a window of the target aspect, which Reframe Zoom narrows.
+/// The subject is the main face (Follow: Faces First, [`crate::faces`]) or, in a time window with
+/// no face found, the saliency centroid (Follow: Busy Areas always), averaged over a time window
+/// set by the Motion Preset. Frames are analysed on a grid of the preset's step through the clip,
+/// so neighbouring frames share the analyses. On the sequence's
 /// aspect, the layer covers the frame ([`super::reframes_to_sequence`]); one it leaves smaller than
 /// the frame (a masked Auto Reframe) zooms inside itself to the frame's size. A chosen aspect
 /// expects the clip placed so its centred window of that aspect fills the frame (Fill Frame does it).
@@ -198,39 +224,52 @@ pub fn auto_reframe(img: &mut Image, e: &EffectInstance, cx: &FxCtx) {
         None => (zoom, (target.0.min(lw) / zoom, target.1.min(lh) / zoom), (lw / 2.0, lh / 2.0)),
     };
     let (half, step) = [(1.0, 0.25), (0.5, 0.125), (0.15, 0.05)][chv(e, "preset").min(2) as usize];
+    let follow_faces = chv(e, "follow") == 0;
     let subject = match cx.env {
         Some(env) => {
             let key = env.clip_key();
             let fps = env.frame_rate().max(1.0);
-            let mut acc = (0.0f64, 0.0f64, 0.0f64);
-            let mut k = -half;
-            while k <= half + 1e-9 {
-                let t = cx.seconds + k;
-                if t >= -1e-9 && t <= env.clip_seconds() + 1e-9 {
-                    let id = (t * fps).round() as i64;
-                    let cached = centroid_cache().lock().ok().and_then(|c| c.get(&(key, id)).copied());
-                    let c = cached.or_else(|| {
-                        let f = env.source_frame(id as f64 / fps - cx.seconds, (160.0 / env.source_size().0.max(1) as f32).min(1.0))?;
-                        let c = saliency_centroid(&f);
-                        if let Ok(mut m) = centroid_cache().lock() {
-                            if m.len() > 100_000 {
-                                m.clear();
-                            }
-                            m.insert((key, id), c);
-                        }
-                        Some(c)
-                    });
-                    if let Some((u, v)) = c {
-                        let wgt = 1.0 - (k / (half + step)).abs();
-                        acc = (acc.0 + u as f64 * wgt, acc.1 + v as f64 * wgt, acc.2 + wgt);
+            let src_w = env.source_size().0.max(1) as f32;
+            // the grid points of the window, in seconds of the clip
+            let first = ((cx.seconds - half) / step - 1e-9).ceil() as i64;
+            let last = ((cx.seconds + half) / step + 1e-9).floor() as i64;
+            let (mut busy, mut face) = ((0.0f64, 0.0f64, 0.0f64), (0.0f64, 0.0f64, 0.0f64));
+            for n in first..=last {
+                let t = n as f64 * step;
+                if t < -1e-9 || t > env.clip_seconds() + 1e-9 {
+                    continue;
+                }
+                let id = (t * fps).round() as i64;
+                let dt = id as f64 / fps - cx.seconds;
+                let wgt = 1.0 - ((t - cx.seconds) / (half + step)).abs();
+                if follow_faces {
+                    let scale = (crate::faces::ANALYSIS_WIDTH / src_w).min(1.0);
+                    if let Some(Some((u, v))) = cached(face_cache(), (key, id), || env.source_frame(dt, scale).map(|f| crate::faces::main_face(&f))) {
+                        face = (face.0 + u as f64 * wgt, face.1 + v as f64 * wgt, face.2 + wgt);
                     }
                 }
-                k += step;
+                if let Some((u, v)) = cached(centroid_cache(), (key, id), || env.source_frame(dt, (160.0 / src_w).min(1.0)).map(|f| saliency_centroid(&f))) {
+                    busy = (busy.0 + u as f64 * wgt, busy.1 + v as f64 * wgt, busy.2 + wgt);
+                }
             }
+            // a face anywhere in the window leads: the frame holds on it through a missed detection
+            let acc = if face.2 > 0.0 { face } else { busy };
             if acc.2 > 0.0 { (acc.0 / acc.2, acc.1 / acc.2) } else { (0.5, 0.5) }
         }
         None => {
-            let (u, v) = saliency_centroid(&img.downsample2());
+            // the faces of the frame itself, halved down to about the analysis width
+            let face = match follow_faces {
+                false => None,
+                true if img.w as f32 <= crate::faces::ANALYSIS_WIDTH * 1.5 => crate::faces::main_face(img),
+                true => {
+                    let mut a = img.downsample2();
+                    while a.w as f32 > crate::faces::ANALYSIS_WIDTH * 1.5 {
+                        a = a.downsample2();
+                    }
+                    crate::faces::main_face(&a)
+                }
+            };
+            let (u, v) = face.unwrap_or_else(|| saliency_centroid(&img.downsample2()));
             (u as f64, v as f64)
         }
     };

@@ -80,6 +80,59 @@ fn transcribing(app: &mut FilmcraftApp, ui: &mut egui::Ui, id: u64) {
     ui.ctx().request_repaint_after(std::time::Duration::from_millis(200));
 }
 
+/// Correct Text… (F2 in the transcript, or the strip's pencil): a form with the selected words, to write them as they
+/// were said (`transcript.correct`). It stays bound to the words it opened with: if the transcript changes meanwhile, OK
+/// asks to select them again. The corrected words are selected after. Automation keys `text.transcript.correction.text`,
+/// `.ok`, `.cancel`; the strip's pencil is `text.transcript.correct`.
+pub(crate) fn open_correct(app: &mut FilmcraftApp, ctx: &egui::Context) -> Result<serde_json::Value, String> {
+    use crate::panels::command_forms::{self, Accepted, ActionDone, FormOwner};
+    use craft::ui::patterns::form_dialogs::{DialogFields, HostedParamDialog, Param, ParamDialog, ParamKind, ParamResult};
+
+    fn shown(app: &FilmcraftApp, from: usize, to: usize) -> Option<String> {
+        let words = filmcraft_engine::transcript::sequence_words(&app.session);
+        words.get(from..=to).map(|picked| picked.iter().map(|w| w.text.as_str()).collect::<Vec<_>>().join(" "))
+    }
+    struct Correct {
+        from: usize,
+        to: usize,
+        was: String,
+        epoch: u64,
+    }
+    impl FormOwner for Correct {
+        fn each_pass(&mut self, app: &mut FilmcraftApp, _: &egui::Context, _: &mut HostedParamDialog) -> ActionDone {
+            if app.session.document_epoch == self.epoch { ActionDone::Stay } else { ActionDone::Close }
+        }
+        fn accept(&mut self, app: &mut FilmcraftApp, _: &egui::Context, result: &ParamResult) -> Accepted {
+            if app.session.document_epoch != self.epoch {
+                return Accepted::Close;
+            }
+            if shown(app, self.from, self.to).as_deref() != Some(self.was.as_str()) {
+                return Accepted::Refused(tl!("The transcript changed: select the words again").into());
+            }
+            let text = result.fields.text("text").unwrap_or_default().to_owned();
+            match app.session.execute("transcript.correct", json!({"from": self.from, "to": self.to, "text": text})) {
+                Ok(r) => {
+                    let n = r["words"].as_u64().unwrap_or(0) as usize;
+                    app.ui.transcript_sel = (n > 0).then(|| (self.from, self.from + n - 1));
+                    Accepted::Close
+                }
+                Err(e) => Accepted::Refused(e.to_string()),
+            }
+        }
+    }
+    let Some((anchor, end)) = selection(app) else { return Err(tl!("Select words in the transcript").into()) };
+    let (from, to) = (anchor.min(end), anchor.max(end));
+    let was = shown(app, from, to).ok_or_else(|| tl!("Select words in the transcript").to_string())?;
+    let text = was.clone();
+    let form = HostedParamDialog::new(ctx, "text.transcript.correction", DialogFields::new(), move |_| {
+        let field = Param::new("text", tl!("Text as spoken"), ParamKind::text(text.clone()))
+            .hint(tl!("Empty takes the words out of the transcript; the video is not cut"));
+        ParamDialog::new("text.transcript.correction", tl!("Correct Transcript Text"), vec![field]).ok_label(tl!("Correct").into())
+    });
+    command_forms::open(app, ctx, form, Box::new(Correct { from, to, was, epoch: app.session.document_epoch }))?;
+    Ok(json!({"from": from, "to": to}))
+}
+
 /// Shows the transcript and its editing actions.
 pub(super) fn show(app: &mut FilmcraftApp, ui: &mut egui::Ui, rect: egui::Rect) {
     let selected = selection(app);
@@ -134,6 +187,7 @@ pub(super) fn show(app: &mut FilmcraftApp, ui: &mut egui::Ui, rect: egui::Rect) 
             let items = [
                 ("extract", "transcript.extract", true),
                 ("lift", "transcript.lift", true),
+                ("correct", "textPanel.correctText", true),
                 ("removeFillers", "transcript.removeFillers", false),
                 ("removePauses", "transcript.removePauses", false),
                 ("createCaptions", "transcript.createCaptions", false),

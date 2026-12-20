@@ -28,6 +28,7 @@ pub(crate) const PANEL_COMMANDS: &[&str] = &["transcript.extract", "transcript.l
 pub(crate) const TRANSCRIPT_GLYPHS: &[(&str, &str)] = &[
     ("transcript.extract", "razor"),
     ("transcript.lift", "trash"),
+    ("textPanel.correctText", "pencil"),
     ("transcript.removeFillers", "link"),
     ("transcript.removePauses", "pause"),
     ("transcript.createCaptions", "captions"),

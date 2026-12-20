@@ -77,6 +77,39 @@ fn transcript_tab_selects_and_extracts_words() {
     assert_eq!(d.ids("text.transcript.word.").len(), 3);
 }
 
+/// F2 on selected words opens Correct Text… with them; what is typed there replaces them in the transcript, the
+/// corrected words stay selected, and the video keeps its length.
+#[test]
+fn f2_corrects_the_selected_words() {
+    let mut d = Driver::demo();
+    show_transcript_with_words(&mut d);
+    let length = d.app().session.active_sequence().unwrap().duration();
+    d.ok("ui.click", json!({"id": "text.transcript.word.1"}));
+    d.frames(3);
+    d.ok("ui.key", json!({"key": "F2"}));
+    d.frames(3);
+    assert_eq!(d.ids("text.transcript.correction.text"), vec!["text.transcript.correction.text".to_string()], "F2 opens the form");
+    d.ok("ui.click", json!({"id": "text.transcript.correction.text"}));
+    d.ok("ui.key", json!({"key": "Cmd+A"}));
+    d.ok("ui.type", json!({"text": "le monde."}));
+    d.frames(2);
+    d.ok("ui.click", json!({"id": "text.transcript.correction.ok"}));
+    d.frames(3);
+    let r = d.ok("engine.execute", json!({"command": "transcript.inspect", "params": {}}));
+    let words: Vec<&str> = r["words"].as_array().unwrap().iter().filter_map(|w| w["text"].as_str()).collect();
+    assert_eq!(words, ["Hello", "le", "monde."]);
+    assert_eq!(d.app().ui.transcript_sel, Some((1, 2)), "the corrected words are selected");
+    assert_eq!(d.app().session.active_sequence().unwrap().duration(), length, "the video is not cut");
+
+    // the strip's pencil opens it too, on the words now selected
+    d.ok("ui.click", json!({"id": "text.transcript.correct"}));
+    d.frames(3);
+    assert_eq!(d.ids("text.transcript.correction.text").len(), 1, "the pencil opens the form");
+    d.ok("ui.click", json!({"id": "text.transcript.correction.cancel"}));
+    d.frames(3);
+    assert!(d.ids("text.transcript.correction.text").is_empty(), "Cancel closes it");
+}
+
 /// The Transcript toolbar's Remove Pauses action applies the same edit as the engine command.
 #[test]
 fn transcript_toolbar_removes_pauses() {

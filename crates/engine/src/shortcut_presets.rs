@@ -341,6 +341,7 @@ pub const PREMIERE_PANEL: &[Entry] = &[
     ("textPanel.selectToSegmentEnd", "Cmd+Shift+Down", "Text"),
     ("textPanel.delete", "Alt+Backspace", "Text"),
     ("textPanel.rippleDelete", "Backspace", "Text"),
+    ("textPanel.correctText", "F2", "Text"),
     ("textPanel.showProgramTranscript", "Shift+X", "Text"),
     ("captions.merge", "Alt+M", "Text"),
     ("captions.split", "Alt+S", "Text"),

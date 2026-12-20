@@ -1360,6 +1360,13 @@
 	Social: Pop Word	Réseaux sociaux : mot qui rebondit
 	Social: Word by Word	Réseaux sociaux : mot par mot
 	Social: Boxed Highlight	Réseaux sociaux : encadré, mot en couleur
+	Correct Text…	Corriger le texte…
+	Correct Transcript Text	Corriger le texte de la transcription
+	Text as spoken	Texte tel qu'il est dit
+	Empty takes the words out of the transcript; the video is not cut	Vide : les mots sortent de la transcription, la vidéo n'est pas coupée
+	The transcript changed: select the words again	La transcription a changé : sélectionnez de nouveau les mots
+	Select words in the transcript	Sélectionnez des mots dans la transcription
+	Correct	Corriger
 	Busy Areas	Zones chargées
 	Auto Save	Enregistrement automatique
 	Auto Save also saves the current project(s)	L'enregistrement automatique enregistre aussi le ou les projets actuels

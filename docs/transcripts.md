@@ -1,7 +1,7 @@
 # Transcripts and text-based editing
 
 FilmCraft's Text panel ▸ **Transcript** tab shows the dialogue of the open sequence as text. Select
-words to mark In/Out, then extract or lift them; remove filler words and long pauses in one step;
+words to mark In/Out, then extract or lift them, or correct how they are written; remove filler words and long pauses in one step;
 turn the transcript into captions. Every action is an engine command (`transcript.*`), so the CLI,
 the control channel and MCP agents can do the same.
 
@@ -58,6 +58,7 @@ the control channel and MCP agents can do the same.
 | `transcript.openSearchResult` | Open a project search result's source in the Source monitor at its words. Changes no marks and adds no undo step. |
 | `transcript.select` | Mark In/Out around words `from..=to` (frame-snapped outward) and move the playhead there. |
 | `transcript.extract` / `transcript.lift` | Extract (ripple) or lift the words' frames on the targeted tracks. |
+| `transcript.correct` | Write words `from..=to` as they were said (`text`), in one undo step; the video is not cut. As many words as before keep their own times; another count shares the words' time by length, and an empty `text` takes them out of the transcript only. The words must follow one another in one recording (no cut between them). Captions made earlier keep their text. In the app: select words in the Transcript tab and press F2, or the pencil on its strip (Correct Text…). |
 | `transcript.renameSpeaker` | Rename a speaker by name (every transcript) or by index in one `item`. |
 | `transcript.removeFillers` | Ripple-delete filler words (`fillers`, default um/uh/erm/… plus the hesitation sounds of each transcript's language: euh, heu, hum… in French; phrases such as "you know" allowed). |
 | `transcript.removePauses` | Ripple-delete pauses longer than `minSeconds`, keeping `keepSeconds` of air on both sides. Without a transcript, `silence.remove` finds the pauses from the sound level instead ([control-protocol.md](control-protocol.md)). |

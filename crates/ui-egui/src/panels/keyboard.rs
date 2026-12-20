@@ -131,6 +131,7 @@ pub const COMMANDS: &[UiCommand] = &[
     uic!("textPanel.selectToSegmentEnd", "Select to Segment End", [], None),
     uic!("textPanel.delete", "Delete", [], None),
     uic!("textPanel.rippleDelete", "Ripple Delete", [], None),
+    uic!("textPanel.correctText", "Correct Text…", [], None),
     uic!("textPanel.showProgramTranscript", "Show Program Transcript", [], None),
     uic!("mixer.showHideTracks", "Show/Hide Tracks…", [], None),
     uic!("mixer.meterInputOnly", "Meter Input(s) Only", [], None),
@@ -242,6 +243,7 @@ pub fn route(app: &mut FilmcraftApp, ctx: &egui::Context, id: &str, params: &Val
             Ok(Value::Null)
         }
         _ if id.starts_with("projectPanel.") => crate::panels::project::route(app, ctx, &id["projectPanel.".len()..], params)?,
+        "textPanel.correctText" => crate::panels::text::transcript::open_correct(app, ctx),
         _ if id.starts_with("textPanel.") => text_panel(app, &id["textPanel.".len()..]),
         _ => return None,
     };

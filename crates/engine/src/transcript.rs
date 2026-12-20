@@ -1484,6 +1484,67 @@ fn rename_speaker(s: &mut Session, p: &Value) -> Result<Value> {
     Ok(json!({"renamed": n}))
 }
 
+/// The longest correction `transcript.correct` takes, in characters.
+const MAX_CORRECTION_CHARS: usize = 10_000;
+
+/// `transcript.correct`: write words `from..=to` of the sequence transcript as they were said. The
+/// words must follow one another in one recording's transcript (no cut between them), since the
+/// correction is stored there, in media time. As many words as before keep their own times; another
+/// count shares the words' time by length. Captions made earlier keep their text.
+fn correct(s: &mut Session, p: &Value) -> Result<Value> {
+    const ID: &str = "transcript.correct";
+    let words = sequence_words(s);
+    let from = u64_p(p, "from").map(|n| n as usize).ok_or_else(|| bad(ID, "`from` is required"))?;
+    let to = u64_p(p, "to").map_or(from, |n| n as usize);
+    if from > to || to >= words.len() {
+        return Err(bad(ID, format!("no words {from}–{to}: the transcript has {} words", words.len())));
+    }
+    let text = p.get("text").and_then(Value::as_str).ok_or_else(|| bad(ID, "`text` is required"))?;
+    if text.chars().count() > MAX_CORRECTION_CHARS {
+        return Err(bad(ID, format!("the text is longer than {MAX_CORRECTION_CHARS} characters")));
+    }
+    let picked = &words[from..=to];
+    let item = picked[0].item;
+    if picked.iter().any(|w| w.item != item) || picked.windows(2).any(|w| w[1].index != w[0].index + 1) {
+        return Err(bad(ID, "pick words that are heard one after another from one recording, with no cut between them"));
+    }
+    let (first, last) = (picked[0].index, picked[picked.len() - 1].index);
+    let old = s.project.transcripts.get(&item).and_then(|t| t.words.get(first..=last)).ok_or_else(|| bad(ID, "these words have no transcript"))?;
+    let said: Vec<&str> = text.split_whitespace().collect();
+    if said.len() == old.len() && said.iter().zip(old).all(|(new, w)| *new == w.text) {
+        return Ok(json!({"item": item.0, "words": said.len(), "changed": false}));
+    }
+    let replaced: Vec<filmcraft_project::Word> = if said.len() == old.len() {
+        old.iter().zip(&said).map(|(w, new)| filmcraft_project::Word { text: new.to_string(), confidence: 1.0, ..w.clone() }).collect()
+    } else {
+        let (start, end, speaker) = (old[0].start, old[old.len() - 1].end.max(old[0].start), old[0].speaker);
+        let weights: Vec<i128> = said.iter().map(|w| w.chars().count() as i128 + 1).collect();
+        let total: i128 = weights.iter().sum::<i128>().max(1);
+        let at = |sum: i128| start + Tick(((end - start).0 as i128 * sum / total) as i64);
+        let mut sum = 0;
+        said.iter()
+            .zip(&weights)
+            .map(|(new, weight)| {
+                let a = at(sum);
+                sum += weight;
+                let mut w = filmcraft_project::Word::new(*new, a, at(sum));
+                w.speaker = speaker;
+                w
+            })
+            .collect()
+    };
+    let mut next = s.project.transcripts.clone();
+    let Some(t) = next.get_mut(&item) else { return Err(bad(ID, "these words have no transcript")) };
+    let t = Arc::make_mut(t);
+    t.words.splice(first..=last, replaced);
+    t.normalize();
+    s.edit("Correct Transcript Text", move |pr, _| {
+        pr.transcripts = next;
+        Ok(())
+    })?;
+    Ok(json!({"item": item.0, "words": said.len(), "changed": true}))
+}
+
 fn remove_ranges(s: &mut Session, label: &str, ranges: Vec<TimeRange>) -> Result<Value> {
     let n = ranges.len();
     if n == 0 {
@@ -1820,6 +1881,15 @@ pub fn commands() -> Vec<CommandSpec> {
         spec("transcript.select", "Mark Selected Text", &[], r#"{"from":word,"to":word?}"#, has_transcript, select, true),
         spec("transcript.extract", "Extract Selected Text", &[], r#"{"from":word,"to":word?}"#, has_transcript, |s, p| extract_or_lift(s, p, true), true),
         spec("transcript.lift", "Lift Selected Text", &[], r#"{"from":word,"to":word?}"#, has_transcript, |s, p| extract_or_lift(s, p, false), true),
+        spec(
+            "transcript.correct",
+            "Correct Transcript Text",
+            &[],
+            r#"{"from":word,"to":word?,"text":str (the words as they were said; empty takes them out of the transcript, not out of the video)}"#,
+            has_transcript,
+            correct,
+            true,
+        ),
         spec(
             "transcript.renameSpeaker",
             "Rename Speaker…",

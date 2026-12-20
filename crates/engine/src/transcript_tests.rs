@@ -136,6 +136,52 @@ fn select_extract_and_lift_by_words() {
     assert!(s.execute("transcript.extract", json!({"from": 99})).is_err());
 }
 
+fn spans(s: &mut Session) -> Vec<(i64, i64)> {
+    let r = s.execute("transcript.inspect", json!({})).unwrap();
+    r["words"].as_array().unwrap().iter().map(|w| (w["start"].as_i64().unwrap(), w["end"].as_i64().unwrap())).collect()
+}
+
+/// A correction rewrites the words where they are spoken, one undo step each, and never cuts the video.
+#[test]
+fn correcting_the_transcript_rewrites_the_words_and_leaves_the_video_alone() {
+    let (mut s, item, _) = session();
+    s.execute("transcript.generate", json!({"items": [item.0]})).unwrap();
+    let video = s.active_sequence().unwrap().clone();
+    let spoken = spans(&mut s);
+
+    // as many words: each keeps its time
+    s.execute("transcript.correct", json!({"from": 3, "to": 4, "text": "Deuxième orateur"})).unwrap();
+    assert_eq!(words(&mut s), ["Hello", "um", "world.", "Deuxième", "orateur", "here."]);
+    assert_eq!(spans(&mut s), spoken);
+    // fewer words: they take the time of the words they replace
+    s.execute("transcript.correct", json!({"from": 0, "to": 2, "text": "Bonjour"})).unwrap();
+    assert_eq!(words(&mut s), ["Bonjour", "Deuxième", "orateur", "here."]);
+    assert_eq!(spans(&mut s)[0], (spoken[0].0, spoken[2].1));
+    // more words: in order, inside that time
+    s.execute("transcript.correct", json!({"from": 0, "text": "Bonjour à tous,"})).unwrap();
+    assert_eq!(words(&mut s), ["Bonjour", "à", "tous,", "Deuxième", "orateur", "here."]);
+    let now = spans(&mut s);
+    assert!(now[..3].windows(2).all(|w| w[0].1 <= w[1].0), "{now:?}");
+    assert!(now[0].0 >= spoken[0].0 && now[2].1 <= spoken[2].1, "{now:?}");
+    // nothing: the words leave the transcript only
+    s.execute("transcript.correct", json!({"from": 1, "to": 2, "text": ""})).unwrap();
+    assert_eq!(words(&mut s), ["Bonjour", "Deuxième", "orateur", "here."]);
+    let seq = s.active_sequence().unwrap();
+    assert_eq!((&seq.video_tracks, &seq.audio_tracks, seq.duration()), (&video.video_tracks, &video.audio_tracks, video.duration()), "the video is not cut");
+
+    s.execute("edit.undo", json!({})).unwrap();
+    assert_eq!(words(&mut s), ["Bonjour", "à", "tous,", "Deuxième", "orateur", "here."], "one undo step");
+    for wrong in [json!({"from": 9, "text": "x"}), json!({"from": 2, "to": 1, "text": "x"}), json!({"from": 0}), json!({"from": 0, "text": "x".repeat(10_001)})]
+    {
+        assert!(s.execute("transcript.correct", wrong.clone()).is_err(), "{wrong}");
+    }
+    assert_eq!(words(&mut s), ["Bonjour", "à", "tous,", "Deuxième", "orateur", "here."], "a refused correction changes nothing");
+
+    // across a cut the words are not one after another in the recording
+    s.execute("transcript.extract", json!({"from": 1})).unwrap();
+    assert!(s.execute("transcript.correct", json!({"from": 0, "to": 1, "text": "Bonjour tous"})).is_err());
+}
+
 /// Remove Filler Words with no list of its own takes out the hesitation sounds of the transcript's
 /// language: "euh" in French, while the same sound in an English transcript stays.
 #[test]

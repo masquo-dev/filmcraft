@@ -62,6 +62,16 @@ fn transcript_tab_selects_and_extracts_words() {
         .cloned()
         .expect("Export Transcript toolbar button");
     assert_ne!(export["label"], "transcript.export", "the toolbar uses the command title");
+    // Every toolbar button is named by its command's title, never by its id (a command left out of the catalogue
+    // shows its id).
+    let toolbar = d.ok("ui.elements", json!({"prefix": "text.transcript."}));
+    let unnamed: Vec<&Value> = toolbar
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|e| e["label"].as_str().is_some_and(|l| l.starts_with("transcript.") || l.starts_with("textPanel.")))
+        .collect();
+    assert!(unnamed.is_empty(), "toolbar buttons without a name: {unnamed:?}");
     assert!(export["rect"][2].as_f64().is_some_and(|width| width < 60.0), "the command renders as an icon-sized button: {export}");
     let ids = d.ids("text.transcript.word.");
     assert_eq!(ids.len(), 4, "{ids:?}");

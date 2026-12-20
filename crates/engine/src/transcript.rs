@@ -1921,7 +1921,7 @@ pub fn commands() -> Vec<CommandSpec> {
             "transcript.removeFillers",
             "Remove Filler Words",
             &["Sequence", "Transcript"],
-            r#"{"fillers":[str]? (default: um, uh, er… and the hesitation sounds of the transcript's language, e.g. euh in French)}"#,
+            r#"{"fillers":[str]? (default: the usual hesitations such as um and uh plus those of the transcript's language such as euh in French)}"#,
             has_transcript,
             remove_fillers,
             true,

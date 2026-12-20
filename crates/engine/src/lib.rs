@@ -59,6 +59,7 @@ pub mod project_tools;
 pub mod proxies;
 pub mod raw_settings;
 pub mod recent_projects;
+pub mod reframe;
 pub mod relink;
 pub mod remix;
 pub mod rolls;
@@ -1988,6 +1989,8 @@ mod proxies_tests;
 mod prproj_import_tests;
 #[cfg(test)]
 mod raw_settings_tests;
+#[cfg(test)]
+mod reframe_tests;
 #[cfg(test)]
 mod relink_tests;
 #[cfg(test)]

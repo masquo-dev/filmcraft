@@ -949,3 +949,34 @@ impl MediaSource for UnsupportedVideoWithAudio {
         self.inner.audio(start, frames, sample_rate)
     }
 }
+
+#[test]
+fn animated_captions_from_the_transcript() {
+    let (mut s, item, _) = session();
+    s.execute("transcript.generate", json!({"items": [item.0]})).unwrap();
+    let tracks = s.active_sequence().unwrap().caption_tracks.len();
+    assert!(s.execute("transcript.createCaptions", json!({"animation": "spin"})).is_err());
+    assert_eq!(s.active_sequence().unwrap().caption_tracks.len(), tracks, "a bad animation changes nothing");
+    s.execute("transcript.createCaptions", json!({"animation": "pop"})).unwrap();
+    let tr = s.active_sequence().unwrap().caption_tracks[0].clone();
+    assert_eq!(tr.style.animation, filmcraft_project::CaptionAnimation::Pop);
+    // each caption knows when its words are spoken, as the transcript says
+    for c in &tr.captions {
+        assert_eq!(c.words.len(), c.word_spans().len(), "{}", c.text);
+    }
+    // the style is changed, read back and undone like the rest of the track style
+    s.execute("captions.setStyle", json!({"track": "C1", "animation": "wordByWord", "highlightColor": "#00ff88"})).unwrap();
+    let list = s.execute("captions.list", json!({"track": "C1"})).unwrap();
+    let style = &list["tracks"][0]["style"];
+    assert_eq!(style["animation"], "wordByWord", "{list}");
+    assert!(style["highlightColor"].as_str().is_some_and(|h| h.to_lowercase().starts_with("#00ff88")), "{style}");
+    // the list says when each word shows, from the transcript
+    let first = &list["tracks"][0]["captions"][0];
+    assert_eq!(first["wordTimes"], "transcript", "{first}");
+    let times: Vec<i64> = first["words"].as_array().unwrap().iter().map(|w| w[0].as_i64().unwrap()).collect();
+    assert!(!times.is_empty() && times.windows(2).all(|w| w[0] <= w[1]), "{first}");
+    assert!(times.iter().all(|t| (first["start"].as_i64().unwrap()..=first["end"].as_i64().unwrap()).contains(t)), "{first}");
+    assert!(s.execute("captions.setStyle", json!({"track": "C1", "animation": "spin"})).is_err());
+    s.execute("edit.undo", json!({})).unwrap();
+    assert_eq!(s.active_sequence().unwrap().caption_tracks[0].style.animation, filmcraft_project::CaptionAnimation::Pop);
+}

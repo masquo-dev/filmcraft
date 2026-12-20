@@ -443,3 +443,22 @@ fn indexed_word_lookup_bounds_work_after_a_long_transcript() {
     words[0].end = Tick(gap + 64);
     check(WordLookup::new(words), Some(0));
 }
+
+#[test]
+fn captions_from_the_transcript_know_when_each_word_is_spoken() {
+    let w = sequence_words(&whole(), &transcripts(), Some);
+    let b = caption_blocks(&w, &CaptionRules::default(), R);
+    let mut next = 1;
+    let mut ctx = EditCtx { next_id: &mut next, media_duration: &media_dur, media_start: &|_| Tick::ZERO, min_duration: R.frame_duration() };
+    let caps = blocks_to_captions(&b, &w, &mut ctx);
+    assert_eq!(caps.len(), b.len());
+    for (c, x) in caps.iter().zip(&b) {
+        let spans = c.word_spans();
+        assert_eq!(c.words.len(), spans.len(), "{}: the transcript's times, one per word shown", c.text);
+        for ((s, e), word) in spans.iter().zip(&w[x.words.clone()]) {
+            // each word lights up when it is spoken (as far as the caption shows it)
+            assert_eq!(c.start + *s, word.start.clamp(c.start, c.end()), "{}", word.text);
+            assert_eq!(c.start + *e, word.end.clamp(c.start, c.end()), "{}", word.text);
+        }
+    }
+}

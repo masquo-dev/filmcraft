@@ -14,7 +14,7 @@ use serde_json::{Value, json};
 use filmcraft_captions::{Document, Format};
 use filmcraft_edit as edit;
 use filmcraft_edit::Edge;
-use filmcraft_project::{CaptionAlign, CaptionAnchor, CaptionFormat, CaptionStyle, CaptionTrack, ClipId, SequenceSettings, TrackId};
+use filmcraft_project::{CaptionAlign, CaptionAnchor, CaptionAnimation, CaptionFormat, CaptionStyle, CaptionTrack, ClipId, SequenceSettings, TrackId};
 use filmcraft_time::{Tick, TimeDisplay, format_time};
 
 use crate::commands::{CommandSpec, always, bad, bool_p, f64_p, has_seq, str_p, time_p, u64_p};
@@ -433,6 +433,10 @@ fn caption_json(s: &Session, c: &filmcraft_project::Caption) -> Value {
         "text": c.text,
         "speaker": c.speaker,
         "settings": c.settings,
+        // when each word shows as spoken in an animated style, in sequence ticks: the transcript's
+        // times, or the words spread over the caption by length ("estimated")
+        "words": c.word_spans().iter().map(|&(a, b)| json!([(c.start + a).0, (c.start + b).0])).collect::<Vec<_>>(),
+        "wordTimes": if !c.words.is_empty() && c.words.len() == c.word_spans().len() { "transcript" } else { "estimated" },
     })
 }
 
@@ -452,6 +456,7 @@ fn track_json(s: &Session, t: &CaptionTrack, index: usize) -> Value {
             "align": format!("{:?}", t.style.align).to_lowercase(), "anchor": format!("{:?}", t.style.anchor).to_lowercase(),
             "margin": t.style.margin, "lineSpacing": t.style.line_spacing, "outline": t.style.outline, "outlineColor": hex(t.style.outline_color),
             "fontStyle": t.style.font_style,
+            "animation": t.style.animation.id(), "highlightColor": hex(t.style.highlight_color),
         },
         "captions": t.captions.iter().map(|c| caption_json(s, c)).collect::<Vec<_>>(),
     })
@@ -623,7 +628,7 @@ pub fn commands() -> Vec<CommandSpec> {
             "Caption Track Style",
             &[],
             None,
-            r##"{"track":id|"C1","font":str?,"fontStyle":str="SemiBold" (Regular, Medium, Bold…)?,"size":f32?,"color":"#rrggbb[aa]"?,"background":bool?,"backgroundColor":"#rrggbbaa"?,"align":"left|center|right"?,"anchor":"top|middle|bottom"?,"margin":0..0.45 (fraction of frame height)?,"lineSpacing":f32?,"outline":f32?,"outlineColor":str?,"reset":bool?}"##,
+            r##"{"track":id|"C1","font":str?,"fontStyle":str="SemiBold" (Regular, Medium, Bold…)?,"size":f32?,"color":"#rrggbb[aa]"?,"background":bool?,"backgroundColor":"#rrggbbaa"?,"align":"left|center|right"?,"anchor":"top|middle|bottom"?,"margin":0..0.45 (fraction of frame height)?,"lineSpacing":f32?,"outline":f32?,"outlineColor":str?,"animation":"none|highlight|wordByWord|pop"? (the word being spoken: in the highlight colour; Word by Word also shows the words as they are spoken, Pop also grows it),"highlightColor":"#rrggbb[aa]"?,"reset":bool?}"##,
             has_caption_track,
             |s, p| {
                 let tid = track_param(s, p).ok_or_else(|| {
@@ -686,6 +691,13 @@ pub fn commands() -> Vec<CommandSpec> {
                         Some("bottom") => y.anchor = CaptionAnchor::Bottom,
                         Some(o) => return Err(bad("captions.setStyle", format!("unknown anchor `{o}`"))),
                         None => {}
+                    }
+                    if let Some(a) = str_p(&p, "animation") {
+                        y.animation = CaptionAnimation::from_id(a)
+                            .ok_or_else(|| bad("captions.setStyle", format!("unknown animation `{a}` (none, highlight, wordByWord, pop)")))?;
+                    }
+                    if let Some(c) = p.get("highlightColor").and_then(parse_color) {
+                        y.highlight_color = c;
                     }
                     Ok(())
                 })?;

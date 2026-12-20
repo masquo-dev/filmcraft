@@ -21,7 +21,7 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use filmcraft_project::{Caption, ClipId, ItemId, Sequence, TrackId, Transcript};
+use filmcraft_project::{Caption, CaptionWord, ClipId, ItemId, Sequence, TrackId, Transcript};
 use filmcraft_time::{FrameRate, TICKS_PER_SECOND, Tick, TimeRange};
 
 use crate::EditCtx;
@@ -525,8 +525,9 @@ pub fn caption_blocks(words: &[SeqWord], rules: &CaptionRules, rate: FrameRate) 
     out
 }
 
-/// Caption blocks as captions (ids from `ctx`).
-pub fn blocks_to_captions(blocks: &[CaptionBlock], ctx: &mut EditCtx) -> Vec<Caption> {
+/// Caption blocks of `words` ([`caption_blocks`]) as captions (ids from `ctx`), each knowing when
+/// its words are spoken ([`Caption::words`]).
+pub fn blocks_to_captions(blocks: &[CaptionBlock], words: &[SeqWord], ctx: &mut EditCtx) -> Vec<Caption> {
     blocks
         .iter()
         .map(|b| Caption {
@@ -537,8 +538,16 @@ pub fn blocks_to_captions(blocks: &[CaptionBlock], ctx: &mut EditCtx) -> Vec<Cap
             speaker: b.speaker.clone(),
             cue_id: None,
             settings: String::new(),
+            words: spoken_words(b, words),
         })
         .collect()
+}
+
+/// When each word of block `b` is spoken, from the block's start: one entry per whitespace-separated
+/// piece of each word's text, as the block's text holds them.
+fn spoken_words(b: &CaptionBlock, words: &[SeqWord]) -> Vec<CaptionWord> {
+    let Some(shown) = words.get(b.words.clone()) else { return Vec::new() };
+    shown.iter().flat_map(|w| std::iter::repeat_n(CaptionWord { start: w.start - b.start, end: w.end - b.start }, w.text.split_whitespace().count())).collect()
 }
 
 #[cfg(test)]

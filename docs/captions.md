@@ -13,10 +13,31 @@ version 2; version 1 projects open with no caption tracks).
   nearest weight when the family has no face of that name), font size (pixels at 1080 lines, scaled to the frame), text colour, background box and its colour,
   outline width and colour, alignment (left/centre/right), position (top/middle/bottom) and
   margin (a fraction of the frame height, default 0.08; `captions.setStyle` clamps it to 0–0.45),
-  line spacing.
+  line spacing, and an **animation** with its highlight colour (below).
 - **Caption**: in/out in exact `Tick`s, text (lines separated by `\n`; `<i>`, `<b>`, `<u>` kept
   as written), optional speaker, and the WebVTT cue id and cue settings, kept for round trips.
-  Captions on a track never overlap.
+  Captions on a track never overlap. A caption made from a transcript also keeps when each of its
+  words is spoken (`words`, from the caption's start, one per word of its text).
+
+## Animated captions
+
+A track's style can follow the word being spoken (Text panel style strip ▸ Caption animation;
+`captions.setStyle {"animation": …, "highlightColor": …}`; or `transcript.createCaptions
+{"animation": …}` for a new track):
+
+| `animation` | Label | What shows |
+|---|---|---|
+| `none` (default) | No Animation | The caption as it is. |
+| `highlight` | Highlight Word | The whole caption; the word being spoken is in the highlight colour (default `#ffd200`). |
+| `wordByWord` | Word by Word | The words appear as they are spoken, the newest in the highlight colour; the box grows with them. |
+| `pop` | Pop Word | The whole caption; the word being spoken is in the highlight colour and grows a little about its middle. |
+
+The word being spoken is the last one that has started; every word keeps its place in the line, so
+nothing shifts as the caption plays. Captions made from a transcript follow its word times; typed
+and imported ones, and a caption whose text no longer has one time per word, spread their words over
+their duration by length. Trims, splits, merges, inserts, extracts and speed changes keep each word
+at the time it is spoken. The animation is drawn in the Program monitor and in exports that burn captions in
+(**Burn Captions Into Video**, `burnCaptions`); caption files keep the text and times only.
 
 ## Files
 
@@ -84,10 +105,10 @@ Details of each format and the SCC encoder are in craft-libs' [`crates/captions/
 | `edit.copy` / `edit.cut` / `edit.paste` / `edit.pasteInsert` | ⌘C / ⌘X / ⌘V / ⇧⌘V with only captions selected | captions paste at the playhead on the tracks they came from, overwriting (Paste Insert pushes later captions on); Paste places whichever of clips or captions was copied last |
 | `captions.select`, `captions.goTo` | click / number button | `captions`, `add` / `caption` |
 | `captions.setTrack` | caption track header (eye, lock) | `track`, `name`, `format`, `language`, `enabled`, `locked`, `syncLock` |
-| `captions.setStyle` | Text panel style strip | `track`, `font`, `fontStyle`, `size`, `color`, `background`, `backgroundColor`, `outline`, `outlineColor`, `align`, `anchor`, `margin`, `lineSpacing`, `reset` |
+| `captions.setStyle` | Text panel style strip | `track`, `font`, `fontStyle`, `size`, `color`, `background`, `backgroundColor`, `outline`, `outlineColor`, `align`, `anchor`, `margin`, `lineSpacing`, `animation` (`none`, `highlight`, `wordByWord`, `pop`), `highlightColor`, `reset` |
 | `captions.deleteTrack` | | `track` |
 | `captions.import` / `captions.export` | File ▸ Export ▸ Captions… | `path`; import: `name`, `language` (default: the file's TTML `xml:lang`, else `en`); export: `format`, `track`, `dropFrame`, `everyFrame` (MCC). TTML and DFXP exports write the track's language as `xml:lang` |
-| `captions.list` | (query) | `track` — tracks, styles and captions with timecodes (a `track` that names no caption track is an error) |
+| `captions.list` | (query) | `track` — tracks, styles and captions with timecodes, and when each word of a caption shows as spoken (`words`: `[start, end]` sequence ticks; `wordTimes`: `transcript` or `estimated`) (a `track` that names no caption track is an error) |
 
 Tracks are addressed by id or `"C1"`, `"C2"`… (top first). Edits are limited by neighbouring
 captions and a one-frame minimum. Sync-locked caption tracks follow insert, extract, ripple delete and ripple trim

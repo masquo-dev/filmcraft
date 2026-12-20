@@ -61,7 +61,7 @@ the control channel and MCP agents can do the same.
 | `transcript.renameSpeaker` | Rename a speaker by name (every transcript) or by index in one `item`. |
 | `transcript.removeFillers` | Ripple-delete filler words (`fillers`, default um/uh/erm/…; phrases such as "you know" allowed). |
 | `transcript.removePauses` | Ripple-delete pauses longer than `minSeconds`, keeping `keepSeconds` of air on both sides. Without a transcript, `silence.remove` finds the pauses from the sound level instead ([control-protocol.md](control-protocol.md)). |
-| `transcript.createCaptions` | Lay the words out as captions on a new caption track (`maxChars`, `lines`, `minSeconds`, `maxSeconds`, `gapFrames`). |
+| `transcript.createCaptions` | Lay the words out as captions on a new caption track (`maxChars`, `lines`, `minSeconds`, `maxSeconds`, `gapFrames`; `animation` sets the track's [animated style](captions.md#animated-captions)). Each caption keeps when its words are spoken. |
 | `transcript.export` | Write the sequence transcript to `path` as a script to read, edit or print: the sequence's name, then a paragraph per speaker turn or pause (`paragraphGapSeconds`, default 1.5). `format` is `txt`, `docx` or `hwpx` (default: from the file extension, else `txt`); `timecodes` (default off) and `speakers` (default on) label each paragraph. `replace: false` refuses to write over a file. In the app: File ▸ Export ▸ Export Transcript…, or the button in the Transcript tab. |
 | `transcript.models` / `transcript.downloadModel` | List the speech models (size, licence, installed) / download one. |
 

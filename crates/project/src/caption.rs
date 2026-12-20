@@ -7,6 +7,10 @@
 //!
 //! Caption text is kept as written (lines separated by `\n`, inline `<i>`/`<b>`/`<u>` tags and
 //! WebVTT cue settings preserved) so files round-trip; renderers strip markup for display.
+//!
+//! A caption made from a transcript also knows when each of its words is spoken
+//! ([`Caption::words`]), which animated track styles ([`CaptionAnimation`]) follow; any other
+//! caption spreads its words over its duration ([`Caption::word_spans`]).
 
 use filmcraft_time::{Tick, TimeRange};
 use serde::{Deserialize, Serialize};
@@ -70,6 +74,37 @@ pub enum CaptionAnchor {
     Bottom,
 }
 
+/// How a caption track shows the word being spoken ([`Caption::word_spans`]). Burned-in captions
+/// only: caption files keep the text and times.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum CaptionAnimation {
+    /// The whole caption shows as it is.
+    #[default]
+    None,
+    /// The whole caption shows; the word being spoken takes the highlight colour.
+    Highlight,
+    /// Words appear as they are spoken; the newest takes the highlight colour.
+    WordByWord,
+    /// The whole caption shows; the word being spoken takes the highlight colour and grows a little.
+    Pop,
+}
+
+impl CaptionAnimation {
+    pub const ALL: [CaptionAnimation; 4] = [CaptionAnimation::None, CaptionAnimation::Highlight, CaptionAnimation::WordByWord, CaptionAnimation::Pop];
+    /// The name commands and files use.
+    pub fn id(self) -> &'static str {
+        match self {
+            CaptionAnimation::None => "none",
+            CaptionAnimation::Highlight => "highlight",
+            CaptionAnimation::WordByWord => "wordByWord",
+            CaptionAnimation::Pop => "pop",
+        }
+    }
+    pub fn from_id(s: &str) -> Option<CaptionAnimation> {
+        Self::ALL.iter().copied().find(|a| a.id().eq_ignore_ascii_case(s.trim()))
+    }
+}
+
 /// Track-level caption style (Premiere's caption track style / Essential Graphics text settings).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -96,6 +131,21 @@ pub struct CaptionStyle {
     /// Font style within the family (`Regular`, `Medium`, `SemiBold`, `Bold Italic`…), resolved
     /// like graphic text: the nearest weight when the family has no face of that name.
     pub font_style: String,
+    /// How the word being spoken shows. Left out of files while it is the default, so a project
+    /// without animated captions saves as before.
+    #[serde(skip_serializing_if = "is_default")]
+    pub animation: CaptionAnimation,
+    /// The colour of the word being spoken in an animated style, sRGB + alpha.
+    #[serde(skip_serializing_if = "is_default_highlight")]
+    pub highlight_color: [u8; 4],
+}
+
+fn is_default<T: Default + PartialEq>(v: &T) -> bool {
+    *v == T::default()
+}
+
+fn is_default_highlight(c: &[u8; 4]) -> bool {
+    *c == CaptionStyle::default().highlight_color
 }
 
 impl Default for CaptionStyle {
@@ -113,8 +163,17 @@ impl Default for CaptionStyle {
             outline: 0.0,
             outline_color: [0, 0, 0, 255],
             font_style: "SemiBold".into(),
+            animation: CaptionAnimation::None,
+            highlight_color: [255, 210, 0, 255],
         }
     }
+}
+
+/// When one word of a caption is spoken, from the caption's start.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CaptionWord {
+    pub start: Tick,
+    pub end: Tick,
 }
 
 /// One caption block on a caption track.
@@ -135,6 +194,11 @@ pub struct Caption {
     /// WebVTT cue settings (`line:90% align:start`…), kept verbatim.
     #[serde(default)]
     pub settings: String,
+    /// When each word of the text is spoken (from the transcript), one per word of the plain text
+    /// in reading order, from the caption's start. Empty when unknown; read through
+    /// [`Caption::word_spans`], which also copes with a list the text no longer matches.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub words: Vec<CaptionWord>,
 }
 
 impl Caption {
@@ -147,6 +211,39 @@ impl Caption {
     /// The caption's text with markup removed and entities decoded (what is drawn).
     pub fn plain_lines(&self) -> Vec<String> {
         plain_text(&self.text).lines().map(str::to_string).collect()
+    }
+    /// When each word of the plain text is spoken, from the caption's start, inside the caption:
+    /// [`Caption::words`] when it has one entry per word in time order, otherwise the words spread
+    /// over the caption by their length (typed, imported or retyped captions).
+    pub fn word_spans(&self) -> Vec<(Tick, Tick)> {
+        let plain = plain_text(&self.text);
+        let lens: Vec<usize> = plain.split_whitespace().map(|w| w.chars().count()).collect();
+        let d = self.duration.max(Tick::ZERO);
+        let inside = |t: Tick| t.clamp(Tick::ZERO, d);
+        if !lens.is_empty() && self.words.len() == lens.len() && self.words.windows(2).all(|w| w[0].start <= w[1].start) {
+            return self.words.iter().map(|w| (inside(w.start), inside(w.end).max(inside(w.start)))).collect();
+        }
+        // each word weighs its characters and the space after it
+        let total: usize = lens.iter().map(|n| n + 1).sum();
+        let at = |n: usize| Tick((d.0 as f64 * n as f64 / total.max(1) as f64).round() as i64);
+        let mut done = 0;
+        lens.iter()
+            .map(|n| {
+                let start = at(done);
+                done += n + 1;
+                (start, at(done))
+            })
+            .collect()
+    }
+    /// Move the caption's start to `start`, keeping each word at the sequence time it is spoken
+    /// (a trimmed or split caption: the text stays where it is).
+    pub fn set_start_keeping_words(&mut self, start: Tick) {
+        let d = start - self.start;
+        for w in &mut self.words {
+            w.start -= d;
+            w.end -= d;
+        }
+        self.start = start;
     }
 }
 
@@ -316,6 +413,60 @@ mod tests {
         assert_eq!(st.font_style, "SemiBold");
     }
 
+    fn spoken(text: &str, duration: i64, words: &[(i64, i64)]) -> Caption {
+        Caption {
+            id: ClipId(1),
+            start: Tick(1000),
+            duration: Tick(duration),
+            text: text.into(),
+            speaker: None,
+            cue_id: None,
+            settings: String::new(),
+            words: words.iter().map(|&(s, e)| CaptionWord { start: Tick(s), end: Tick(e) }).collect(),
+        }
+    }
+
+    #[test]
+    fn word_spans_follow_the_transcript_inside_the_caption() {
+        let c = spoken("<b>Hello</b> big\nworld", 100, &[(-5, 10), (20, 40), (60, 130)]);
+        let spans = c.word_spans();
+        assert_eq!(spans.len(), 3, "one per word of the plain text, across lines");
+        assert!(spans[1].0 > spans[0].0 && spans[2].0 > spans[1].0, "in time order: {spans:?}");
+        assert!(spans.iter().all(|&(s, e)| s >= Tick::ZERO && s <= e && e <= c.duration), "inside the caption: {spans:?}");
+    }
+
+    #[test]
+    fn without_matching_times_the_words_share_the_caption_by_length() {
+        // no times, too few, or out of order: the same spread
+        for words in [&[][..], &[(0, 10)][..], &[(50, 60), (0, 10), (70, 80)][..]] {
+            let spans = spoken("a extraordinary b", 1000, words).word_spans();
+            assert_eq!(spans.len(), 3);
+            assert_eq!(spans[0].0, Tick::ZERO);
+            assert_eq!(spans[2].1, Tick(1000), "the last word ends with the caption");
+            assert!(spans.windows(2).all(|w| w[0].1 == w[1].0), "back to back: {spans:?}");
+            assert!(spans[1].1 - spans[1].0 > (spans[0].1 - spans[0].0) * 5, "a long word takes longer: {spans:?}");
+        }
+        assert!(spoken(" \n ", 100, &[]).word_spans().is_empty());
+    }
+
+    #[test]
+    fn a_new_start_keeps_the_words_where_they_are_spoken() {
+        let mut c = spoken("one two", 100, &[(10, 30), (50, 90)]);
+        let at = |c: &Caption| c.words.iter().map(|w| c.start + w.start).collect::<Vec<_>>();
+        let before = at(&c);
+        c.set_start_keeping_words(Tick(1040));
+        assert_eq!(at(&c), before);
+    }
+
+    #[test]
+    fn a_style_without_animation_saves_as_before_and_an_animated_one_comes_back() {
+        let plain = serde_json::to_value(CaptionStyle::default()).unwrap();
+        assert!(plain.get("animation").is_none() && plain.get("highlight_color").is_none(), "{plain}");
+        let st = CaptionStyle { animation: CaptionAnimation::Pop, highlight_color: [1, 2, 3, 255], ..Default::default() };
+        let back: CaptionStyle = serde_json::from_str(&serde_json::to_string(&st).unwrap()).unwrap();
+        assert_eq!(back, st);
+    }
+
     #[test]
     fn plain() {
         assert_eq!(plain_text("<i>Hello</i> &amp; <b>bye</b>"), "Hello & bye");
@@ -344,6 +495,7 @@ mod tests {
                 speaker: None,
                 cue_id: None,
                 settings: String::new(),
+                words: Vec::new(),
             });
         }
         assert_eq!(t.caption_at(Tick(120)).unwrap().text, "c1");
@@ -365,6 +517,7 @@ mod tests {
                 speaker: None,
                 cue_id: None,
                 settings: String::new(),
+                words: Vec::new(),
             });
         }
         let result = std::panic::catch_unwind(|| track.check());

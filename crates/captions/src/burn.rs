@@ -5,12 +5,17 @@
 //! alignment, anchor and margin; WebVTT `line:N%` and `align:` cue settings override the style)
 //! and rasterises it into a small premultiplied linear-light RGBA [`Overlay`] positioned in the
 //! frame. Renderers composite overlays over the finished picture.
+//!
+//! An animated track style ([`CaptionAnimation`]) follows the word being spoken at the frame's
+//! time ([`Caption::word_spans`]): it takes the highlight colour, and grows a little (Pop); with
+//! Word by Word, the words after it are not drawn yet. Every word keeps its place in the line, so
+//! nothing shifts as the caption plays.
 
 use filmcraft_color::srgb_to_linear;
-use filmcraft_project::{Caption, CaptionAlign, CaptionAnchor, CaptionStyle, CaptionTrack, Sequence};
-use filmcraft_time::Tick;
+use filmcraft_project::{Caption, CaptionAlign, CaptionAnchor, CaptionAnimation, CaptionStyle, CaptionTrack, Sequence};
+use filmcraft_time::{TICKS_PER_SECOND, Tick};
 
-use filmcraft_text::{ParagraphStyle, TextStyle, layout, render};
+use filmcraft_text::{ParagraphStyle, StyleRun, TextStyle, layout, layout_rich, render};
 
 /// Caption overlays are transient render resources, not source images. Keep one cue from
 /// materialising an unbounded mask or RGBA buffer.
@@ -112,11 +117,68 @@ fn vtt_overrides(settings: &str) -> (Option<f32>, Option<CaptionAlign>) {
     (line, align)
 }
 
-/// Lay out and rasterise one caption for a `w`×`h` frame.
+/// The byte ranges of the words of `line` (split at whitespace).
+fn word_ranges(line: &str) -> Vec<std::ops::Range<usize>> {
+    let mut out = Vec::new();
+    let mut start = None;
+    for (i, ch) in line.char_indices() {
+        match (ch.is_whitespace(), start) {
+            (true, Some(a)) => {
+                out.push(a..i);
+                start = None;
+            }
+            (false, None) => start = Some(i),
+            _ => {}
+        }
+    }
+    if let Some(a) = start {
+        out.push(a..line.len());
+    }
+    out
+}
+
+/// How much the word being spoken has grown (Pop), `since` it started: up past its final size
+/// and back within about a tenth of a second.
+fn pop_scale(since: Tick) -> f32 {
+    let k = (since.0 as f64 / TICKS_PER_SECOND as f64 / POP_SECONDS).clamp(0.0, 1.0) as f32;
+    1.0 + POP_GROWTH * (1.0 - (1.0 - k).powi(3)) + POP_OVERSHOOT * (std::f32::consts::PI * k).sin()
+}
+
+/// Pop: how long the word takes to reach its size, its lasting growth and the overshoot on the way.
+const POP_SECONDS: f64 = 0.12;
+const POP_GROWTH: f32 = 0.12;
+const POP_OVERSHOOT: f32 = 0.08;
+
+/// The animated state of a caption at one time: the word being spoken (the last one started) and
+/// whether the later ones wait (Word by Word).
+struct Spoken {
+    animation: CaptionAnimation,
+    current: Option<usize>,
+    since: Tick,
+}
+
+impl Spoken {
+    fn shown(&self, k: usize) -> bool {
+        self.animation != CaptionAnimation::WordByWord || self.current.is_some_and(|c| k <= c)
+    }
+}
+
+/// Lay out and rasterise one caption for a `w`×`h` frame, as it is (no animation).
 pub fn render_caption(c: &Caption, style: &CaptionStyle, w: usize, h: usize) -> Option<Overlay> {
+    render_caption_at(c, style, w, h, None)
+}
+
+/// [`render_caption`] at `at` into the caption, which an animated track style follows. None, or
+/// a style without animation, draws the caption as it is.
+pub fn render_caption_at(c: &Caption, style: &CaptionStyle, w: usize, h: usize, at: Option<Tick>) -> Option<Overlay> {
     if w == 0 || h == 0 {
         return None;
     }
+    let spoken = at.filter(|_| style.animation != CaptionAnimation::None).map(|t| {
+        let spans = c.word_spans();
+        let current = spans.iter().rposition(|s| s.0 <= t);
+        Spoken { animation: style.animation, current, since: current.map_or(Tick::ZERO, |k| t - spans[k].0) }
+    });
     let scale = h as f32 / 1080.0;
     let px = (style.size.clamp(4.0, MAX_CAPTION_SIZE_1080) * scale).clamp(4.0f32.min(h as f32), h as f32);
     let max_w = w as f32 * 0.9;
@@ -157,7 +219,15 @@ pub fn render_caption(c: &Caption, style: &CaptionStyle, w: usize, h: usize) -> 
         })
         .collect();
     let outline = (style.outline * scale).clamp(0.0, MAX_OUTLINE_RADIUS);
-    let grow = outline.ceil() + 1.0;
+    // a popped word may grow past its line on every side
+    let pop = spoken.as_ref().is_some_and(|sp| sp.animation == CaptionAnimation::Pop);
+    let pop_pad = if pop {
+        let widest = lines.iter().flat_map(|l| l.split_whitespace()).map(|wd| filmcraft_text::measure(wd, &ts)).fold(0.0, f32::max);
+        ((POP_GROWTH + POP_OVERSHOOT) * (widest / 2.0 + px)).ceil()
+    } else {
+        0.0
+    };
+    let grow = outline.ceil() + 1.0 + pop_pad;
     let bx0 = xs.iter().zip(&widths).map(|(x, _)| x - pad_x - grow).fold(f32::MAX, f32::min).floor();
     let bx1 = xs.iter().zip(&widths).map(|(x, lw)| x + lw + pad_x + grow).fold(f32::MIN, f32::max).ceil();
     let by0 = (top - grow).floor();
@@ -180,11 +250,48 @@ pub fn render_caption(c: &Caption, style: &CaptionStyle, w: usize, h: usize) -> 
         return None;
     }
     let mut cover = vec![0.0f32; ow * oh];
+    let mut hi = vec![0.0f32; ow * oh];
     let mut bg = vec![0.0f32; ow * oh];
+    // the words of the caption are numbered across its lines
+    let mut first_word = 0;
     for (i, line) in lines.iter().enumerate() {
         let lt = top + lh * i as f32;
-        if style.background && style.background_color[3] > 0 {
-            let (x0, x1) = (xs[i] - pad_x, xs[i] + widths[i] + pad_x);
+        let baseline = lt + (lh - (asc + desc)) / 2.0 + asc;
+        let words = word_ranges(line);
+        let k0 = first_word;
+        first_word += words.len();
+        // each word is its own style run, so it can be drawn on its own where the line sets it
+        let (l, extents) = match &spoken {
+            None => (layout(line, &ts, &ParagraphStyle::default()), Vec::new()),
+            Some(_) => {
+                let runs: Vec<StyleRun> = words.iter().map(|r| StyleRun { range: r.clone(), style: ts.clone() }).collect();
+                let l = layout_rich(line, &ts, &runs, &ParagraphStyle::default());
+                let extents: Vec<(f32, f32)> = words
+                    .iter()
+                    .enumerate()
+                    .map(|(j, r)| {
+                        let x0 = l.glyphs.iter().find(|g| usize::from(g.run) == j + 1).map_or(0.0, |g| g.x);
+                        (xs[i] + x0, xs[i] + x0 + filmcraft_text::measure(&line[r.clone()], &ts))
+                    })
+                    .collect();
+                (l, extents)
+            }
+        };
+        // Word by Word: the box grows with the words shown on its line
+        let shown_right = match &spoken {
+            Some(sp) if sp.animation == CaptionAnimation::WordByWord => extents
+                .iter()
+                .enumerate()
+                .filter(|(j, _)| sp.shown(k0 + j))
+                .map(|(_, e)| e.1 - xs[i])
+                .fold(None, |m: Option<f32>, r| Some(m.map_or(r, |m| m.max(r)))),
+            _ => Some(widths[i]),
+        };
+        if style.background
+            && style.background_color[3] > 0
+            && let Some(line_w) = shown_right
+        {
+            let (x0, x1) = (xs[i] - pad_x, xs[i] + line_w + pad_x);
             let (y0, y1) = (lt, lt + lh);
             for y in (y0.floor() as i32).max(oy)..(y1.ceil() as i32).min(oy + oh as i32) {
                 let fy = ((y as f32 + 1.0).min(y1) - (y as f32).max(y0)).clamp(0.0, 1.0);
@@ -195,14 +302,47 @@ pub fn render_caption(c: &Caption, style: &CaptionStyle, w: usize, h: usize) -> 
                 }
             }
         }
-        let baseline = lt + (lh - (asc + desc)) / 2.0 + asc;
-        let l = layout(line, &ts, &ParagraphStyle::default());
+        let origin = render::at(xs[i], baseline.round());
         let mut m = filmcraft_text::Mask { w: ow, h: oh, a: std::mem::take(&mut cover) };
-        render::draw(&l, &render::at(xs[i], baseline.round()), &mut m, (ox, oy));
+        let mut mh = filmcraft_text::Mask { w: ow, h: oh, a: std::mem::take(&mut hi) };
+        match &spoken {
+            None => render::draw(&l, &origin, &mut m, (ox, oy)),
+            Some(sp) => {
+                for (j, &(x0, x1)) in extents.iter().enumerate() {
+                    let k = k0 + j;
+                    let run = u16::try_from(j + 1).ok();
+                    if !sp.shown(k) || run.is_none() {
+                        continue;
+                    }
+                    if sp.current != Some(k) {
+                        render::draw_run(&l, &origin, &mut m, (ox, oy), run);
+                        continue;
+                    }
+                    // the word being spoken: highlighted, and grown about its middle for Pop, but
+                    // never past the frame's sides nor over half the space to a word beside it
+                    let (cx, cy) = ((x0 + x1) / 2.0, baseline.round() - (asc - desc) / 2.0);
+                    let half = (x1 - x0) / 2.0;
+                    let gap = [j.checked_sub(1).and_then(|p| extents.get(p)).map(|e| x0 - e.1), extents.get(j + 1).map(|e| e.0 - x1)]
+                        .into_iter()
+                        .flatten()
+                        .fold(f32::INFINITY, f32::min);
+                    let room = ((cx - side / 2.0).min(w as f32 - side / 2.0 - cx) / half.max(1.0)).min(1.0 + gap.max(0.0) / (2.0 * half).max(1.0)).max(1.0);
+                    let g = if sp.animation == CaptionAnimation::Pop { pop_scale(sp.since).min(room) } else { 1.0 };
+                    let xf = [g, 0.0, 0.0, g, cx + g * (xs[i] - cx), cy + g * (baseline.round() - cy)];
+                    render::draw_run(&l, &xf, &mut mh, (ox, oy), run);
+                }
+            }
+        }
         cover = m.a;
+        hi = mh.a;
     }
-    let stroke = if outline > 0.0 { dilate(&cover, ow, oh, outline) } else { Vec::new() };
-    let (tc, bc, oc) = (lin(style.color), lin(style.background_color), lin(style.outline_color));
+    let stroke = if outline > 0.0 {
+        let both: Vec<f32> = if spoken.is_some() { cover.iter().zip(&hi).map(|(a, b)| a.max(*b)).collect() } else { cover.clone() };
+        dilate(&both, ow, oh, outline)
+    } else {
+        Vec::new()
+    };
+    let (tc, bc, oc, hc) = (lin(style.color), lin(style.background_color), lin(style.outline_color), lin(style.highlight_color));
     let mut out = vec![0.0f32; ow * oh * 4];
     for j in 0..ow * oh {
         let mut p = [0.0f32; 4];
@@ -218,6 +358,7 @@ pub fn render_caption(c: &Caption, style: &CaptionStyle, w: usize, h: usize) -> 
             over(&mut p, oc, stroke[j]);
         }
         over(&mut p, tc, cover[j]);
+        over(&mut p, hc, hi[j]);
         out[j * 4..j * 4 + 4].copy_from_slice(&p);
     }
     Some(Overlay { x: ox, y: oy, w: ow, h: oh, px: out })
@@ -281,7 +422,7 @@ pub fn track_overlay(track: &CaptionTrack, t: Tick, w: usize, h: usize) -> Optio
         return None;
     }
     let c = track.caption_at(t)?;
-    render_caption(c, &track.style, w, h)
+    render_caption_at(c, &track.style, w, h, Some(t - c.start))
 }
 
 /// Overlays of every visible caption track of a sequence at `t`, bottom track first.
@@ -295,7 +436,16 @@ mod tests {
     use filmcraft_project::{CaptionFormat, ClipId, TrackId};
 
     fn cap(text: &str) -> Caption {
-        Caption { id: ClipId(1), start: Tick(0), duration: Tick(100), text: text.into(), speaker: None, cue_id: None, settings: String::new() }
+        Caption {
+            id: ClipId(1),
+            start: Tick(0),
+            duration: Tick(100),
+            text: text.into(),
+            speaker: None,
+            cue_id: None,
+            settings: String::new(),
+            words: Vec::new(),
+        }
     }
 
     #[test]
@@ -421,6 +571,142 @@ mod tests {
     }
 
     /// The disc max-filter `dilate` used to be: every output pixel gathers every disc offset.
+    /// `n` hundredths of a second.
+    fn hs(n: i64) -> Tick {
+        Tick(n * TICKS_PER_SECOND / 100)
+    }
+
+    /// A one-second "one two three" spoken at 0.1, 0.4 and 0.7 s; the track style animated, no box.
+    fn spoken(animation: CaptionAnimation) -> (Caption, CaptionStyle) {
+        let mut c = Caption { duration: hs(100), ..cap("one two three") };
+        c.words = [10, 40, 70].iter().map(|&s| filmcraft_project::CaptionWord { start: hs(s), end: hs(s + 25) }).collect();
+        (c, CaptionStyle { animation, background: false, size: 80.0, ..Default::default() })
+    }
+
+    /// Pixels in the highlight colour (yellow: little blue) and in the text colour (white), with
+    /// the mean x of the highlighted ones in frame pixels.
+    fn colours(o: &Overlay) -> (usize, usize, f32) {
+        let (mut hi, mut text, mut sum) = (0, 0, 0.0);
+        for (j, p) in o.px.chunks(4).enumerate() {
+            if p[3] < 0.9 {
+                continue;
+            }
+            if p[2] < 0.2 * p[3] {
+                hi += 1;
+                sum += (o.x + (j % o.w) as i32) as f32;
+            } else if p[2] > 0.9 * p[3] {
+                text += 1;
+            }
+        }
+        (hi, text, if hi > 0 { sum / hi as f32 } else { f32::NAN })
+    }
+
+    #[test]
+    fn the_highlight_follows_the_word_being_spoken() {
+        let (c, st) = spoken(CaptionAnimation::Highlight);
+        let at = |t: i64| colours(&render_caption_at(&c, &st, 1920, 1080, Some(hs(t))).unwrap());
+        assert_eq!(at(0).0, 0, "nothing is spoken yet");
+        let (a, b, d) = (at(15), at(45), at(95));
+        assert!(a.0 > 100 && b.0 > 100 && d.0 > 100, "{a:?} {b:?} {d:?}");
+        assert!(a.2 < b.2 && b.2 < d.2, "left to right: {} {} {}", a.2, b.2, d.2);
+        // the rest of the line stays in the text colour
+        assert!(b.1 > b.0, "{b:?}");
+        // without a time, or without animation, the caption is drawn as it is
+        assert_eq!(
+            render_caption_at(&c, &st, 1920, 1080, None),
+            render_caption(&c, &CaptionStyle { animation: CaptionAnimation::None, ..st.clone() }, 1920, 1080)
+        );
+    }
+
+    #[test]
+    fn word_by_word_shows_the_words_as_they_are_spoken_in_their_places() {
+        let (c, st) = spoken(CaptionAnimation::WordByWord);
+        let o = |t: i64| render_caption_at(&c, &st, 1920, 1080, Some(hs(t))).unwrap();
+        let ink = |o: &Overlay| o.px.chunks(4).filter(|p| p[3] > 0.5).count();
+        assert_eq!(ink(&o(0)), 0, "nothing before the first word");
+        let (a, b, d) = (o(15), o(45), o(95));
+        assert!(ink(&a) < ink(&b) && ink(&b) < ink(&d), "{} {} {}", ink(&a), ink(&b), ink(&d));
+        // all words shown: as much ink as the whole caption, the overlay where it always is
+        let whole = render_caption_at(&c, &CaptionStyle { animation: CaptionAnimation::Highlight, ..st.clone() }, 1920, 1080, Some(hs(95))).unwrap();
+        assert_eq!(ink(&d), ink(&whole));
+        assert_eq!((a.x, a.y, a.w, a.h), (d.x, d.y, d.w, d.h), "the words do not shift");
+        // its box grows with the words shown
+        let boxed = CaptionStyle { background: true, ..st.clone() };
+        let shown = |t: i64| render_caption_at(&c, &boxed, 1920, 1080, Some(hs(t))).unwrap().px.chunks(4).filter(|p| p[3] > 0.5).count();
+        assert!(shown(15) < shown(95), "{} {}", shown(15), shown(95));
+    }
+
+    #[test]
+    fn pop_grows_the_word_being_spoken_and_leaves_the_others_in_place() {
+        let (c, st) = spoken(CaptionAnimation::Pop);
+        let highlight = CaptionStyle { animation: CaptionAnimation::Highlight, ..st.clone() };
+        let popped = colours(&render_caption_at(&c, &st, 1920, 1080, Some(hs(45))).unwrap());
+        let flat = colours(&render_caption_at(&c, &highlight, 1920, 1080, Some(hs(45))).unwrap());
+        assert!(popped.0 as f32 > flat.0 as f32 * 1.1, "the spoken word is bigger: {} vs {}", popped.0, flat.0);
+        assert!((popped.2 - flat.2).abs() < 3.0, "about its own middle: {} vs {}", popped.2, flat.2);
+        assert_eq!(popped.1, flat.1, "the other words do not move or change");
+        // the growth settles once the word has started
+        assert!(pop_scale(Tick(0)) < pop_scale(Tick(TICKS_PER_SECOND / 20)));
+        assert!(pop_scale(Tick(TICKS_PER_SECOND)) > 1.0);
+    }
+
+    #[test]
+    fn a_popped_word_keeps_clear_of_its_neighbours() {
+        let (mut c, st) = spoken(CaptionAnimation::Pop);
+        c.text = "one extraordinary three".into();
+        let o = render_caption_at(&c, &st, 1920, 1080, Some(hs(46))).unwrap();
+        // the columns inked in the highlight colour and in the text colour never meet
+        let column = |hi: bool| -> std::collections::BTreeSet<usize> {
+            (0..o.w)
+                .filter(|&x| {
+                    (0..o.h).any(|y| {
+                        let p = &o.px[(y * o.w + x) * 4..(y * o.w + x) * 4 + 4];
+                        p[3] > 0.05 && (p[2] < 0.5 * p[3]) == hi
+                    })
+                })
+                .collect()
+        };
+        let (hi, text) = (column(true), column(false));
+        assert!(!hi.is_empty() && !text.is_empty());
+        assert!(hi.is_disjoint(&text), "the popped word reaches a neighbour");
+    }
+
+    #[test]
+    fn a_popped_word_stays_inside_the_frame() {
+        let (w, h) = (360, 640);
+        let mut c = Caption { duration: hs(100), ..cap("titres") };
+        c.words = vec![filmcraft_project::CaptionWord { start: hs(0), end: hs(100) }];
+        // the columns the highlighted word covers
+        let span = |st: &CaptionStyle, t: i64| {
+            let o = render_caption_at(&c, st, w, h, Some(hs(t))).unwrap();
+            let cols: Vec<usize> = (0..o.w).filter(|&x| (0..o.h).any(|y| o.px[(y * o.w + x) * 4 + 3] > 0.5)).collect();
+            (o.x as usize + cols[0], o.x as usize + cols[cols.len() - 1])
+        };
+        // a size at which the word fills most of the frame's width
+        let flat = |size: f32| CaptionStyle { size, animation: CaptionAnimation::Highlight, background: false, ..Default::default() };
+        let size = (40..=256).step_by(4).map(|s| s as f32).find(|&s| {
+            let (a, b) = span(&flat(s), 50);
+            (b - a) as f32 > 0.85 * w as f32
+        });
+        let size = size.expect("a size fills the frame");
+        let (a, b) = span(&flat(size), 50);
+        let (pa, pb) = span(&CaptionStyle { animation: CaptionAnimation::Pop, ..flat(size) }, 6);
+        assert!(pa <= a && pb >= b, "it still grows: {a}..{b} -> {pa}..{pb}");
+        assert!(pa > 0 && pb < w - 1, "but stays off the frame's edges: {pa}..{pb} of {w}");
+    }
+
+    #[test]
+    fn an_animated_track_follows_the_time_of_the_frame() {
+        let (c, st) = spoken(CaptionAnimation::Highlight);
+        let mut tr = CaptionTrack::new(TrackId(1), "C1".into(), CaptionFormat::Subtitle);
+        tr.style = st;
+        tr.captions.push(Caption { start: hs(1000), ..c });
+        let (a, b) = (track_overlay(&tr, hs(1015), 1920, 1080).unwrap(), track_overlay(&tr, hs(1075), 1920, 1080).unwrap());
+        assert!(colours(&a).2 < colours(&b).2, "the highlight moves on as the caption plays");
+        tr.style.animation = CaptionAnimation::None;
+        assert_eq!(track_overlay(&tr, hs(1015), 1920, 1080), track_overlay(&tr, hs(1075), 1920, 1080));
+    }
+
     fn reference_dilate(m: &[f32], w: usize, h: usize, r: f32) -> Vec<f32> {
         let offs = disc(r);
         let mut out = vec![0.0f32; w * h];

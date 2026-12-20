@@ -22,7 +22,7 @@ use serde_json::{Value, json};
 use craft_asr::transcribe::{self as asr, Options, SpeechError, Transcriber};
 use filmcraft_edit as edit;
 use filmcraft_edit::transcript::{self as tx, CaptionRules, SeqWord};
-use filmcraft_project::{CaptionFormat, CaptionTrack, ClipId, ItemId, ItemKind, Project, TrackId, Transcript};
+use filmcraft_project::{CaptionAnimation, CaptionFormat, CaptionTrack, ClipId, ItemId, ItemKind, Project, TrackId, Transcript};
 use filmcraft_time::{TICKS_PER_SECOND, Tick, TimeRange};
 
 use crate::commands::{CommandSpec, always, bad, bool_p, f64_p, has_seq, str_p, target_items_p, u64_p};
@@ -1526,11 +1526,17 @@ fn create_captions(s: &mut Session, p: &Value) -> Result<Value> {
     let blocks = tx::caption_blocks(&words, &rules, s.sequence_rate());
     let format = str_p(p, "format").and_then(CaptionFormat::from_name).unwrap_or_default();
     let name = str_p(p, "name").unwrap_or("Transcript").to_string();
+    let animation = match str_p(p, "animation") {
+        Some(a) => CaptionAnimation::from_id(a)
+            .ok_or_else(|| crate::commands::bad("transcript.createCaptions", format!("unknown animation `{a}` (none, highlight, wordByWord, pop)")))?,
+        None => CaptionAnimation::None,
+    };
     let n = blocks.len();
     let tid = s.edit_sequence("Create Captions", |q, ctx, st| {
         let tid = TrackId(ctx.alloc());
         let mut t = CaptionTrack::new(tid, name, format);
-        t.captions = tx::blocks_to_captions(&blocks, ctx);
+        t.style.animation = animation;
+        t.captions = tx::blocks_to_captions(&blocks, &words, ctx);
         q.caption_tracks.insert(0, t);
         st.caption_selection.clear();
         Ok(tid)
@@ -1843,7 +1849,7 @@ pub fn commands() -> Vec<CommandSpec> {
             "transcript.createCaptions",
             "Create Captions from Transcript…",
             &["Sequence", "Transcript"],
-            r#"{"maxChars":n?,"lines":1|2?,"minSeconds":f?,"maxSeconds":f?,"gapFrames":n?,"format":str?,"name":str?}"#,
+            r#"{"maxChars":n?,"lines":1|2?,"minSeconds":f?,"maxSeconds":f?,"gapFrames":n?,"format":str?,"name":str?,"animation":"none|highlight|wordByWord|pop"? (the new track's style: see captions.setStyle)}"#,
             has_transcript,
             create_captions,
             true,

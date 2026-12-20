@@ -13,7 +13,7 @@ use craft::ui::list::{LeadAlign, LeadColumn, List, ListRow, RowEvent};
 use craft::ui::pickers::Select;
 use craft::ui::style::SurfaceKind;
 use craft::ui::text::{FieldLook, TextField};
-use filmcraft_project::{CaptionAlign, CaptionAnchor, CaptionFormat};
+use filmcraft_project::{CaptionAlign, CaptionAnchor, CaptionAnimation, CaptionFormat};
 
 /// Shows the track font picker and returns a committed family.
 pub(super) fn font_picker(ui: &mut egui::Ui, font: &str) -> Option<String> {
@@ -400,6 +400,7 @@ fn style_strip(ui: &mut egui::Ui, tr: &filmcraft_project::CaptionTrack, menu: &S
             }
         }
         outline_controls(ui, tr, actions);
+        animation_controls(ui, tr, actions);
         // Production's strip: a caption before each group, its segments by their letters, the full word as each
         // segment's hover text and description.
         let aligns = [
@@ -441,6 +442,47 @@ fn style_strip(ui: &mut egui::Ui, tr: &filmcraft_project::CaptionTrack, menu: &S
             }
         }
     });
+}
+
+/// How the track shows the word being spoken, and its colour. The colour stays shown, greyed out, while the
+/// captions are not animated.
+fn animation_controls(ui: &mut egui::Ui, tr: &filmcraft_project::CaptionTrack, actions: &mut Vec<(String, Value)>) {
+    let st = &tr.style;
+    let track = tr.id.0;
+    let label = |a: CaptionAnimation| match a {
+        CaptionAnimation::None => tl!("No Animation"),
+        CaptionAnimation::Highlight => tl!("Highlight Word"),
+        CaptionAnimation::WordByWord => tl!("Word by Word"),
+        CaptionAnimation::Pop => tl!("Pop Word"),
+    };
+    let entries: Vec<Entry<CaptionAnimation>> = CaptionAnimation::ALL.into_iter().map(|a| Entry::new(a, label(a))).collect();
+    if let Some(picked) =
+        Select::new(tl!("Caption animation"), Bind::given(st.animation), &entries).automation_key("text.captions.style.animation").show(ui).value()
+    {
+        actions.push(("captions.setStyle".into(), json!({"track": track, "animation": picked.id()})));
+    }
+    let [r, g, b, a] = st.highlight_color;
+    let channel = |v: u8| f32::from(v) / 255.0;
+    let color = craft::theme::Srgba::new(channel(r), channel(g), channel(b), channel(a));
+    let animated = st.animation != CaptionAnimation::None;
+    // as the outline colour: a row holds the greyed-out scope so the wrapping bar can place it
+    let picked = Row::new()
+        .show(ui, |ui, _| {
+            ui.add_enabled_ui(animated, |ui| {
+                craft::color_ui::ui::ColorPopover::new(tl!("Highlight Colour"), Bind::given(craft::color_ui::ui::PickedColor::rgb(color)))
+                    .automation_key("text.captions.style.highlightColor")
+                    .picker(|picker| picker.automation_key("text.captions.style.highlightColor.picker"))
+                    .show(ui)
+            })
+            .inner
+        })
+        .inner;
+    for event in picked.iter().flat_map(|out| &out.events) {
+        if let EditEvent::Commit { after, .. } | EditEvent::Set { after, .. } = event {
+            let [r, g, b, _] = after.color.to_rgba().0;
+            actions.push(("captions.setStyle".into(), json!({"track": track, "highlightColor": [r, g, b, a]})));
+        }
+    }
 }
 
 /// The track's subtitle outline (#5479): a switch, its width and its colour. Off is an outline of 0; turning it on

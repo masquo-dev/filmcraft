@@ -5,7 +5,7 @@
 //! whole edit. Locked caption tracks refuse edits. Sync-locked caption tracks follow insert and
 //! extract edits on the media tracks (see [`crate::insert`] / [`crate::extract`]).
 
-use filmcraft_project::{Caption, CaptionTrack, ClipId, Sequence, TrackId};
+use filmcraft_project::{Caption, CaptionTrack, CaptionWord, ClipId, Sequence, TrackId};
 use filmcraft_time::{Tick, TimeRange};
 
 use crate::{Edge, EditCtx, EditError, Result};
@@ -47,13 +47,13 @@ pub fn add_caption(seq: &mut Sequence, track: TrackId, start: Tick, duration: Ti
         return Err(EditError::TooShort);
     }
     let id = ClipId(ctx.alloc());
-    t.captions.push(Caption { id, start, duration: dur, text: text.to_string(), speaker: None, cue_id: None, settings: String::new() });
+    t.captions.push(Caption { id, start, duration: dur, text: text.to_string(), speaker: None, cue_id: None, settings: String::new(), words: Vec::new() });
     t.sort();
     Ok(id)
 }
 
-/// Split caption `id` at `t` (strictly inside it); both halves keep the text. Returns the new
-/// (right) caption.
+/// Split caption `id` at `t` (strictly inside it); both halves keep the text, and each word stays
+/// where it is spoken. Returns the new (right) caption.
 pub fn split_caption(seq: &mut Sequence, id: ClipId, t: Tick, ctx: &mut EditCtx) -> Result<ClipId> {
     let tid = owner(seq, id)?;
     let min = ctx.min_duration;
@@ -65,7 +65,7 @@ pub fn split_caption(seq: &mut Sequence, id: ClipId, t: Tick, ctx: &mut EditCtx)
     }
     let mut right = c.clone();
     right.id = new_id;
-    right.start = t;
+    right.set_start_keeping_words(t);
     right.duration = c.end() - t;
     right.cue_id = None;
     c.duration = t - c.start;
@@ -87,7 +87,7 @@ pub fn split_captions_at(seq: &mut Sequence, tracks: &[TrackId], t: Tick, ctx: &
 }
 
 /// Merge captions on one track into the first: it spans from the first start to the last end and
-/// joins the texts with line breaks. The captions must be consecutive (none in between).
+/// joins the texts with line breaks, each word still spoken when it was. The captions must be consecutive (none in between).
 pub fn merge_captions(seq: &mut Sequence, ids: &[ClipId]) -> Result<ClipId> {
     if ids.len() < 2 {
         return Err(EditError::Nothing);
@@ -110,10 +110,21 @@ pub fn merge_captions(seq: &mut Sequence, ids: &[ClipId]) -> Result<ClipId> {
     };
     let end = tr.captions[last].end();
     let text: Vec<String> = idx.iter().map(|&i| tr.captions[i].text.trim().to_string()).filter(|t| !t.is_empty()).collect();
+    // each word keeps when it is spoken (estimated ones too, so the merged caption animates as before)
+    let from = tr.captions[first].start;
+    let words: Vec<CaptionWord> = idx
+        .iter()
+        .flat_map(|&i| {
+            let c = &tr.captions[i];
+            let at = c.start - from;
+            c.word_spans().into_iter().map(move |(s, e)| CaptionWord { start: at + s, end: at + e })
+        })
+        .collect();
     let keep = tr.captions[first].id;
     let c = &mut tr.captions[first];
     c.duration = end - c.start;
     c.text = text.join("\n");
+    c.words = words;
     tr.captions.drain(first + 1..=last);
     Ok(keep)
 }
@@ -142,7 +153,8 @@ pub fn set_caption_times(seq: &mut Sequence, id: ClipId, start: Tick, end: Tick,
         return Err(EditError::Other("captions would overlap".into()));
     }
     let c = tr.caption_mut(id).ok_or(EditError::NoItem(id))?;
-    c.start = start;
+    // the words stay where they are spoken; the caption shows a different part of them
+    c.set_start_keeping_words(start);
     c.duration = end - start;
     tr.sort();
     Ok(())
@@ -165,7 +177,7 @@ pub fn trim_caption(seq: &mut Sequence, id: ClipId, edge: Edge, delta: Tick, ctx
     }
     match edge {
         Edge::In => {
-            c.start += d;
+            c.set_start_keeping_words(c.start + d);
             c.duration -= d;
         }
         Edge::Out => c.duration += d,
@@ -269,7 +281,7 @@ fn clear_range(tr: &mut CaptionTrack, a: Tick, b: Tick, min: Tick, ctx: &mut Edi
                 r.id = ClipId(ctx.alloc());
                 r.cue_id = None;
             }
-            r.start = b;
+            r.set_start_keeping_words(b);
             r.duration = e - b;
             out.push(r);
         }
@@ -315,7 +327,7 @@ pub fn insert_gap(tr: &mut CaptionTrack, at: Tick, dur: Tick, ctx: &mut EditCtx)
     if let Some(c) = tr.caption_at(at).filter(|c| c.start < at).cloned() {
         let mut right = c.clone();
         right.id = ClipId(ctx.alloc());
-        right.start = at;
+        right.set_start_keeping_words(at);
         right.duration = c.end() - at;
         right.cue_id = None;
         if let Some(l) = tr.caption_mut(c.id) {
@@ -340,11 +352,26 @@ pub fn extract_range(tr: &mut CaptionTrack, range: TimeRange) {
             c.start = s - range.duration;
             out.push(c);
         } else {
-            // overlaps the range: keep what lies outside it, joined across the closed gap
+            // overlaps the range: keep what lies outside it, joined across the closed gap; a word
+            // after the range moves with it, one inside lands where the gap closed
             let left = (a - s).max(Tick::ZERO);
             let right = (e - b).max(Tick::ZERO);
             if left + right > Tick::ZERO {
-                c.start = s.min(a);
+                let start = s.min(a);
+                let closed = |t: Tick| {
+                    if t < a {
+                        t
+                    } else if t >= b {
+                        t - range.duration
+                    } else {
+                        a
+                    }
+                };
+                for w in &mut c.words {
+                    w.start = closed(s + w.start) - start;
+                    w.end = closed(s + w.end) - start;
+                }
+                c.start = start;
                 c.duration = left + right;
                 out.push(c);
             }
@@ -374,6 +401,7 @@ mod tests {
                 speaker: None,
                 cue_id: None,
                 settings: String::new(),
+                words: Vec::new(),
             });
         }
         seq.caption_tracks.push(tr);
@@ -459,6 +487,7 @@ mod tests {
             speaker: None,
             cue_id: Some("x".into()),
             settings: String::new(),
+            words: Vec::new(),
         };
         // across a's tail and all of b; then inside c (c is split around it)
         let ids = overwrite_captions(&mut seq, tid, &[copy(60, 95, "x"), copy(230, 40, "y")], &mut ctx(&mut n)).unwrap();
@@ -479,6 +508,50 @@ mod tests {
         assert_eq!(overwrite_captions(&mut seq, tid, &[], &mut ctx(&mut n)), Err(EditError::Nothing));
         seq.caption_track_mut(tid).unwrap().locked = true;
         assert_eq!(overwrite_captions(&mut seq, tid, &[copy(0, 50, "x")], &mut ctx(&mut n)), Err(EditError::Locked));
+    }
+
+    #[test]
+    fn edits_keep_each_word_where_it_is_spoken() {
+        // "one two three" spoken at 10, 40 and 70 of a caption at 100..200
+        let spoken = |seq: &Sequence, id: ClipId| {
+            let (_, c) = seq.find_caption(id).unwrap();
+            c.words.iter().map(|w| c.start + w.start).collect::<Vec<_>>()
+        };
+        let with_words = || {
+            let (mut seq, tid) = seq_with(&[(100, 100, "one two three")]);
+            seq.caption_track_mut(tid).unwrap().captions[0].words = [10, 40, 70].iter().map(|&s| CaptionWord { start: Tick(s), end: Tick(s + 20) }).collect();
+            (seq, tid)
+        };
+        let id = ClipId(1000);
+        let at = vec![Tick(110), Tick(140), Tick(170)];
+        let mut n = 1;
+        // trimming the in point, typed in/out points
+        let (mut seq, _) = with_words();
+        trim_caption(&mut seq, id, Edge::In, Tick(30), &ctx(&mut n)).unwrap();
+        assert_eq!(spoken(&seq, id), at);
+        set_caption_times(&mut seq, id, Tick(90), Tick(180), &ctx(&mut n)).unwrap();
+        assert_eq!(spoken(&seq, id), at);
+        // both halves of a split
+        let (mut seq, _) = with_words();
+        let right = split_caption(&mut seq, id, Tick(150), &mut ctx(&mut n)).unwrap();
+        assert_eq!(spoken(&seq, id), at);
+        assert_eq!(spoken(&seq, right), at);
+        // a merge of the halves: the right half's (identical) words follow the left's
+        let merged = merge_captions(&mut seq, &[id, right]).unwrap();
+        let (_, c) = seq.find_caption(merged).unwrap();
+        let spans = c.word_spans();
+        assert_eq!(spans.len(), 6, "{spans:?}");
+        assert!(spans.windows(2).all(|w| w[0].0 <= w[1].0), "in time order: {spans:?}");
+        assert_eq!(spans.iter().map(|s| c.start + s.0).collect::<Vec<_>>()[..1], at[..1]);
+        // an insert opens a gap at 150: the words after it move with it
+        let (mut seq, tid) = with_words();
+        insert_gap(seq.caption_track_mut(tid).unwrap(), Tick(150), Tick(1000), &mut ctx(&mut n));
+        let all: Vec<Tick> = seq.caption_track(tid).unwrap().captions.iter().flat_map(|c| c.words.iter().map(|w| c.start + w.start)).collect();
+        assert!(all.contains(&Tick(110)) && all.contains(&Tick(1170)), "{all:?}");
+        // an extract of 130..160 closes the gap: "three" moves back, "one" stays
+        let (mut seq, tid) = with_words();
+        extract_range(seq.caption_track_mut(tid).unwrap(), TimeRange::new(Tick(130), Tick(30)));
+        assert_eq!(spoken(&seq, id), vec![Tick(110), Tick(130), Tick(140)]);
     }
 
     #[test]

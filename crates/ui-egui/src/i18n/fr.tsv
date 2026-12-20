@@ -1351,6 +1351,12 @@
 	Auto Reframe Sequence…	Recadrage automatique de la séquence…
 	Follow	Suivre
 	Faces First	Visages d’abord
+	Caption animation	Animation des sous-titres
+	No Animation	Sans animation
+	Highlight Word	Mot en couleur
+	Word by Word	Mot par mot
+	Pop Word	Mot qui rebondit
+	Highlight Colour	Couleur du mot prononcé
 	Busy Areas	Zones chargées
 	Auto Save	Enregistrement automatique
 	Auto Save also saves the current project(s)	L'enregistrement automatique enregistre aussi le ou les projets actuels

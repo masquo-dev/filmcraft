@@ -890,6 +890,13 @@ fn captions_follow_speed(seq: &mut Sequence, spans: &[(Tick, Tick, Tick)], shift
     for ct in seq.caption_tracks.iter_mut().filter(|c| !c.locked && c.sync_lock) {
         for c in &mut ct.captions {
             let (ns, ne) = (map(c.start, false), map(c.end(), true));
+            // the words are retimed with the picture they are spoken over
+            let s0 = c.start;
+            for w in &mut c.words {
+                let (ws, we) = (map(s0 + w.start, false), map(s0 + w.end, true));
+                w.start = ws - ns;
+                w.end = we - ns;
+            }
             c.start = ns;
             c.duration = ne - ns;
         }
